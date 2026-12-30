@@ -1540,6 +1540,7 @@ def build_html(payload: dict) -> str:
   <script>{echarts}</script>
   <script>{runtime}</script>
   <script>{chart_js}</script>
+  <script src="refresh_widget.js" defer></script>
 </body>
 </html>
 """
