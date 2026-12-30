@@ -211,15 +211,53 @@ td.ok { color: #10b981; font-weight: 600; }
 .le-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .le-foot { margin-top: 18px; font-size: 12px; color: #9ca3af; line-height: 1.7; }
 
+/* ========== WINDOW TABS（多窗口分区，日期由 meta 渲染） ========== */
+.window-tabs-wrap { max-width: 1400px; margin: 14px auto 0; padding: 0 24px; }
+.window-tabs { display: flex; gap: 10px; flex-wrap: wrap; }
+.wt-tab {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 9px 16px; border-radius: 12px; border: 1.5px solid #e8ecf2;
+  background: #fff; cursor: pointer; font: inherit; font-size: 13px; color: #4b5563;
+  transition: all .15s; text-align: left;
+}
+.wt-tab:hover { border-color: #6979F8; color: #6979F8; }
+.wt-tab.active { background: #1f2330; border-color: #1f2330; color: #fff; }
+.wt-tab .wt-range { font-variant-numeric: tabular-nums; font-weight: 600; }
+.wt-tab .wt-tag {
+  font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 10px;
+  background: #eef3ff; color: #4c5fd5; letter-spacing: .02em;
+}
+.wt-tab .wt-tag.archive { background: #f3f4f6; color: #6b7280; }
+.wt-tab.active .wt-tag { background: rgba(255,255,255,.16); color: #fff; }
+.wt-tab .wt-sub { flex-basis: 100%; font-size: 11px; opacity: .72; }
+
+/* ========== 新窗口看板视图 ========== */
+.new-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+.nd-fields { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: #6b7280; margin-bottom: 8px; }
+.nd-fields b { color: #1f2330; }
+.src-pill { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; font-weight: 700; margin: 1px 3px 1px 0; white-space: nowrap; }
+.src-pill.top { background: #e0e7ff; color: #4338ca; }
+.src-pill.risk { background: #fee2e2; color: #b91c1c; }
+.win-note {
+  background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+  border-radius: 10px; padding: 10px 14px; font-size: 12.5px; line-height: 1.65; margin: 10px 0 0;
+}
+.cov-banner .cov-tag {
+  flex: none; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 10px;
+  background: #4c5fd5; color: #fff; letter-spacing: .02em; margin-top: 2px;
+}
+.cov-banner .cov-tag.archive { background: #6b7280; }
+
 /* ========== RESPONSIVE ========== */
 @media (max-width: 1100px) {
   .kpi-strip { grid-template-columns: repeat(3, 1fr); }
   .campaign-grid { grid-template-columns: 1fr; }
   .pf-grid { grid-template-columns: repeat(2, 1fr); }
+  .new-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) {
   .kpi-strip { grid-template-columns: repeat(2, 1fr); }
-  .topbar-inner, .main, .searchbar { padding-left: 16px; padding-right: 16px; }
+  .topbar-inner, .main, .searchbar, .window-tabs-wrap { padding-left: 16px; padding-right: 16px; }
 }
 </style>
 </head>
@@ -230,7 +268,7 @@ td.ok { color: #10b981; font-weight: 600; }
   <div class="topbar-inner">
     <div>
       <h1>🎯 广告优化中心</h1>
-      <div class="meta">B-US · AI推广 · 近30天（2026-11-22 ~ 2026-12-21）· 领星 ERP</div>
+      <div class="meta" id="headerWindow">B-US · AI推广 · 广告明细（窗口以数据快照 meta 为准）· 领星 ERP · 本地快照重建</div>
     </div>
     <div class="actions">
       <button class="btn" onclick="exportCSV()">⬇️ 导出</button>
@@ -243,7 +281,7 @@ td.ok { color: #10b981; font-weight: 600; }
   <div class="search-input-wrap">
     <input type="text" id="f_search" placeholder="搜索活动名、Portfolio、关键词...">
   </div>
-  <div class="quick-filter">
+  <div class="quick-filter" id="severityFilter">
     <button class="qf-btn active" data-f="all" onclick="setFilter('all', this)">全部</button>
     <button class="qf-btn critical" data-f="critical" onclick="setFilter('critical', this)">🔴 Critical</button>
     <button class="qf-btn warn" data-f="warn" onclick="setFilter('warn', this)">🟠 Warning</button>
@@ -252,7 +290,12 @@ td.ok { color: #10b981; font-weight: 600; }
   </div>
 </div>
 
-<!-- 数据覆盖与缺口说明（由 DATA.meta 渲染；无 meta 时为空） -->
+<!-- 数据窗口页签：窗口与日期全部由 DATA.meta.windows 渲染 -->
+<div class="window-tabs-wrap">
+  <div class="window-tabs" id="windowTabs"></div>
+</div>
+
+<!-- 数据覆盖与缺口说明（由当前窗口 meta/coverage/gaps 渲染；无数据时为空） -->
 <div id="coverage"></div>
 
 <!-- KPI -->
@@ -321,11 +364,8 @@ function boot() {
       });
     })
     .then(d => {
-      // 情况三：文件能读到，但 campaigns 缺失/为空/结构不对
-      if (!d || typeof d !== 'object' || !Array.isArray(d.campaigns) || d.campaigns.length === 0) {
-        const e = new Error('campaigns empty or invalid'); e.kind = 'empty'; throw e;
-      }
-      DATA = d;
+      // 情况三：文件能读到，但缺少可用的窗口/campaigns 结构
+      DATA = normalizePayload(d);
     })
     .catch(err => {
       showLoadError((err && err.kind) || 'network', {
@@ -337,6 +377,47 @@ function boot() {
 }
 boot();
 
+// 统一数据契约：
+//  v2 = { meta:{windows[]}, windows:{ new:{campaigns[]}, archive:{...} } }
+//  v1 = { meta:{window}, campaigns[], ad_groups, diagnostics, ... }（自动包成 archive 单窗口）
+function normalizePayload(d) {
+  const emptyErr = () => { const e = new Error('windows/campaigns empty or invalid'); e.kind = 'empty'; return e; };
+  if (!d || typeof d !== 'object') throw emptyErr();
+
+  if (d.windows && typeof d.windows === 'object') {
+    const ids = Object.keys(d.windows).filter(id =>
+      d.windows[id] && Array.isArray(d.windows[id].campaigns) && d.windows[id].campaigns.length > 0);
+    if (!ids.length) throw emptyErr();
+    d.meta = d.meta && typeof d.meta === 'object' ? d.meta : {};
+    if (!Array.isArray(d.meta.windows) || !d.meta.windows.length) {
+      d.meta.windows = ids.map(id => d.windows[id].window || { id });
+    }
+    const metaIds = d.meta.windows.map(w => w && w.id).filter(Boolean);
+    if (!metaIds.includes(d.meta.default_window)) {
+      d.meta.default_window = metaIds.find(id => ids.includes(id)) || ids[0];
+    }
+    return d;
+  }
+
+  if (Array.isArray(d.campaigns) && d.campaigns.length > 0) {
+    const w = Object.assign(
+      { id: 'archive', badge: '明细存档', short_label: '旧窗口明细存档' },
+      (d.meta && d.meta.window) || {}
+    );
+    if (!w.id) w.id = 'archive';
+    const win = Object.assign({ window: w }, d);
+    return {
+      meta: {
+        schema_version: 'legacy-v1-adapted',
+        default_window: w.id,
+        windows: [w],
+      },
+      windows: { [w.id]: win },
+    };
+  }
+  throw emptyErr();
+}
+
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, m =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -344,7 +425,8 @@ function escapeHtml(s) {
 
 function showLoadError(kind, info) {
   info = info || {};
-  const cmdServer = 'cd ad-dashboard && python3 -m http.server 8080';
+  const cmdStart = 'cd ad-dashboard && bash start_detail.sh';
+  const cmdServer = 'cd ad-dashboard && python3 -m http.server 8123';
   const cmdBuild = 'cd ad-dashboard && python3 build_detail_data.py';
   let icon, title, lead, steps;
 
@@ -354,26 +436,27 @@ function showLoadError(kind, info) {
     lead = '你正在直接双击打开 HTML（地址以 <code>file://</code> 开头）。浏览器安全策略禁止 file:// 页面 fetch 同目录的 JSON 数据，<b>这不是数据文件缺失</b>。请改用 HTTP 静态服务访问本页。';
     steps = [
       '打开终端，进入本文件所在的 <code>ad-dashboard/</code> 目录（能看到 ad_detail.html 与 data/ 的目录）',
-      '启动静态服务：<code>' + cmdServer + '</code>',
-      '用浏览器打开 <code>http://localhost:8080/ad_detail.html</code>（若 8080 被占用，可改用 8081 等端口）',
+      '推荐一键启动（自动生成明细 JSON 并在 8123 端口起静态服务）：<code>' + cmdStart + '</code>',
+      '或手动两步：<code>' + cmdBuild + '</code> 后执行 <code>' + cmdServer + '</code>',
+      '用浏览器打开 <code>http://localhost:8123/ad_detail.html</code>（若 8123 被占用，可用 <code>PORT=8124 bash start_detail.sh</code>）',
     ];
   } else if (kind === 'missing') {
     icon = '🔍';
     title = '数据文件缺失（HTTP 404）：data/ad_detail_data.json';
     lead = '页面按相对路径请求 <code>data/ad_detail_data.json</code>，服务器返回 404。该文件由 <code>build_detail_data.py</code> 用仓库内 CSV 与 <code>diagnostics.json</code> 生成，且按 .gitignore 规则不入库，新环境需要先运行脚本生成。<b>你当前已经在 HTTP 服务下，不需要换打开方式。</b>';
     steps = [
-      '在 <code>ad-dashboard/</code> 目录运行：<code>' + cmdBuild + '</code>',
-      '确认文件已生成：<code>ad-dashboard/data/ad_detail_data.json</code>（约 2 MB）',
-      '确认静态服务的根目录就是 <code>ad-dashboard/</code>：浏览器直接访问 <code>http://localhost:8080/data/ad_detail_data.json</code> 应显示 JSON 文本；若仍是 404，说明服务起在了错误的目录',
+      '推荐一键恢复：在 <code>ad-dashboard/</code> 目录运行 <code>' + cmdStart + '</code>（自动生成 JSON 并起服务）',
+      '或只生成数据：<code>' + cmdBuild + '</code>，确认文件已生成：<code>ad-dashboard/data/ad_detail_data.json</code>（约 2.3 MB）',
+      '确认静态服务的根目录就是 <code>ad-dashboard/</code>：浏览器直接访问 <code>http://localhost:8123/data/ad_detail_data.json</code> 应显示 JSON 文本；若仍是 404，说明服务起在了错误的目录（例如起在了仓库根目录或其他目录）',
       '回到本页点击“重新检测”或刷新浏览器',
     ];
   } else if (kind === 'empty') {
     icon = '📭';
     title = '数据文件为空或结构不完整';
-    lead = '<code>data/ad_detail_data.json</code> 可以读取，但顶层缺少非空的 <code>campaigns</code> 数组，页面无法渲染。通常是生成中断、文件被截断或被手工改坏。';
+    lead = '<code>data/ad_detail_data.json</code> 可以读取，但缺少可用的 <code>windows[*].campaigns</code>（v2 多窗口契约）或顶层非空 <code>campaigns</code>（v1 契约）结构，页面无法渲染。通常是生成中断、文件被截断或被手工改坏。';
     steps = [
-      '重新生成数据：<code>' + cmdBuild + '</code>',
-      '检查 <code>data/01_campaigns.csv</code>（应为 994 行数据）与 <code>data/diagnostics.json</code> 是否存在且为合法 JSON',
+      '重新生成数据：<code>' + cmdBuild + '</code>（或直接运行 <code>' + cmdStart + '</code>）',
+      '检查 <code>data/01_campaigns.csv</code> 与 <code>data/diagnostics.json</code> 是否存在且为合法 JSON；新窗口数据来自 <code>index.html</code> 内嵌的 dashboardPayload',
       '若仍失败，请保留终端报错并联系数据负责人；不要手工填写或估算数字',
     ];
   } else if (kind === 'badjson') {
@@ -391,9 +474,9 @@ function showLoadError(kind, info) {
     lead = '请求 <code>data/ad_detail_data.json</code> 时出错。请确认静态服务仍在运行、访问的是 <code>http://</code> 地址且服务根目录为 <code>ad-dashboard/</code>。'
       + (info.message ? '<br>技术信息：<code>' + escapeHtml(info.message) + '</code>' : '');
     steps = [
-      '确认 <code>ad-dashboard/data/ad_detail_data.json</code> 存在；不存在则运行：<code>' + cmdBuild + '</code>',
-      '在 <code>ad-dashboard/</code> 目录启动服务：<code>' + cmdServer + '</code>',
-      '访问 <code>http://localhost:8080/ad_detail.html</code>',
+      '确认 <code>ad-dashboard/data/ad_detail_data.json</code> 存在；不存在则运行一键脚本：<code>' + cmdStart + '</code>',
+      '或手动在 <code>ad-dashboard/</code> 目录启动服务：<code>' + cmdServer + '</code>',
+      '访问 <code>http://localhost:8123/ad_detail.html</code>',
     ];
   }
 
@@ -409,12 +492,12 @@ function showLoadError(kind, info) {
         <button class="btn btn-primary" onclick="location.reload()">🔄 重新检测</button>
         <button class="btn" onclick="copyStartCommand()">📋 复制完整命令</button>
       </div>
-      <p class="le-foot">三种常见情况对照：① 提示 404 ＝ 数据文件未生成，运行 build_detail_data.py；② 地址是 file:// ＝ 协议限制，改用 python3 -m http.server；③ 提示数据为空 ＝ 重新生成并检查 data/ 下源文件。</p>
+      <p class="le-foot">三种常见情况对照：① 提示 404 ＝ 数据文件未生成，运行 <code>bash start_detail.sh</code>（或 build_detail_data.py）；② 地址是 file:// ＝ 协议限制，改用 <code>python3 -m http.server 8123</code>；③ 提示数据为空 ＝ 重新生成并检查 data/ 下源文件。</p>
     </div>`;
 }
 
 function copyStartCommand() {
-  const t = 'cd ad-dashboard && python3 build_detail_data.py && python3 -m http.server 8080';
+  const t = 'cd ad-dashboard && bash start_detail.sh';
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(t).then(
       () => alert('已复制：\n' + t),
@@ -425,30 +508,143 @@ function copyStartCommand() {
   }
 }
 
-// ============ 数据覆盖说明（meta 由 build_detail_data.py 写入） ============
+// ============ 窗口状态 / 页头日期 / 页签（日期全部来自 meta，不写死） ============
+let activeWindowId = null;
+function W() { return (DATA && DATA.windows && DATA.windows[activeWindowId]) || {}; }
+function activeWindowMeta() {
+  const list = (DATA && DATA.meta && DATA.meta.windows) || [];
+  return list.find(w => w && w.id === activeWindowId) || W().window || { id: activeWindowId };
+}
+function windowRangeText(w) {
+  w = w || activeWindowMeta();
+  return (w && w.start && w.end) ? `${w.start} ~ ${w.end}` : ((w && w.label) || '窗口未知');
+}
+// 按窗口 id 取区间文案（用于跨页签提示，日期同样只来自 meta）
+function windowRangeById(id) {
+  const list = (DATA && DATA.meta && DATA.meta.windows) || [];
+  const w = list.find(x => x && x.id === id);
+  return (w && w.start && w.end) ? `${w.start} ~ ${w.end}` : '';
+}
+function renderHeader() {
+  const el = document.getElementById('headerWindow');
+  if (!el || !DATA) return;
+  const w = activeWindowMeta();
+  el.textContent = `B-US · AI推广 · ${w.badge ? w.badge + ' · ' : ''}报告窗口 ${windowRangeText(w)} · 领星 ERP · 本地快照重建（非实时 MCP）`;
+}
+function renderWindowTabs() {
+  const box = document.getElementById('windowTabs');
+  if (!box || !DATA) return;
+  box.innerHTML = (DATA.meta.windows || []).map(w => {
+    const active = w.id === activeWindowId ? ' active' : '';
+    const tagCls = w.id === 'archive' ? 'wt-tag archive' : 'wt-tag';
+    const winData = DATA.windows[w.id] || {};
+    const nCamp = Array.isArray(winData.campaigns) ? winData.campaigns.length : null;
+    const sub = w.id === 'new'
+      ? 'KPI/Portfolio/类型为全量聚合；活动级为花费 Top15 + 风险 30 并集'
+      : `${nCamp != null ? nCamp + ' 活动全字段' : '全量活动'} · 诊断存档 · 广告组/关键词/搜索词 Top-N`;
+    return `<button class="wt-tab${active}" onclick="switchWindow('${w.id}')">
+      <span class="${tagCls}">${escapeHtml(w.badge || w.id)}</span>
+      <span class="wt-range">${escapeHtml(windowRangeText(w))}</span>
+      <span class="wt-sub">${escapeHtml(sub)}</span>
+    </button>`;
+  }).join('');
+}
+function switchWindow(id) {
+  if (!DATA || !DATA.windows[id]) return;
+  activeWindowId = id;
+  state.expanded.clear();
+  currentFilter = 'all';
+  state.sortField = 'spends'; state.sortDir = 'desc';
+  document.querySelectorAll('.qf-btn').forEach(b => b.classList.toggle('active', b.dataset.f === 'all'));
+  const sev = document.getElementById('severityFilter');
+  if (sev) sev.style.display = (id === 'new') ? 'none' : '';
+  const si = document.getElementById('f_search');
+  if (si) si.value = '';
+  buildSearchIndex();
+  renderWindowTabs();
+  renderHeader();
+  renderCoverage();
+  render();
+}
+
+// ============ 数据覆盖说明（按当前窗口的 meta/coverage/gaps 渲染） ============
 function renderCoverage() {
   const box = document.getElementById('coverage');
-  const m = DATA.meta;
-  if (!m) { box.innerHTML = ''; return; }
-  const cov = m.coverage || {};
+  if (!box) return;
+  if (!DATA) { box.innerHTML = ''; return; }
+  box.innerHTML = activeWindowId === 'new' ? newCoverageHtml() : archiveCoverageHtml();
+}
+
+function coverageGeneratedAt() {
+  const g = DATA.meta && DATA.meta.generated_at;
+  return g ? escapeHtml(String(g).replace('T', ' ').slice(0, 19)) : '';
+}
+
+function newCoverageHtml() {
+  const win = W();
+  const cov = win.coverage || {};
+  const w = activeWindowMeta();
+  const gaps = Array.isArray(win.gaps) ? win.gaps : [];
+  const genAt = coverageGeneratedAt();
+  const captured = win.source && win.source.freshness && win.source.freshness.latestCapturedAt
+    ? escapeHtml(win.source.freshness.latestCapturedAt) : '未知';
+  return `
+  <div class="cov-banner">
+    <span class="cov-tag">${escapeHtml(w.badge || '新窗口')}</span>
+    <div class="cov-text">
+      <b>新窗口看板快照</b>（非实时领星 MCP）：提取自 <code>ad-dashboard/index.html</code> 内嵌 dashboardPayload
+      · 报告窗口 <b>${escapeHtml(windowRangeText(w))}</b>
+      · 领星快照捕获 ${captured}
+      ${genAt ? '· JSON 生成于 ' + genAt : ''}
+      <br><span class="cov-sub">KPI/Portfolio/类型汇总覆盖全量 ${cov.reported_total_campaigns != null ? cov.reported_total_campaigns : '—'} 个活动；
+      活动级表格仅含花费 Top ${cov.top_campaign_rows != null ? cov.top_campaign_rows : 15} + 风险 ${cov.risk_campaign_rows != null ? cov.risk_campaign_rows : 30}
+      的并集 ${cov.campaign_rows != null ? cov.campaign_rows : (win.campaigns || []).length} 条
+      · Portfolio ${cov.portfolio_rows != null ? cov.portfolio_rows : (win.portfolios || []).length} 组
+      · 投放类型 ${cov.type_mix_rows != null ? cov.type_mix_rows : (win.type_mix || []).length} 类
+      · 新窗口广告组/关键词/搜索词/诊断未入库，请到“旧窗口明细存档”页签查看（两期窗口不同，分开渲染、不混合）</span>
+    </div>
+    <button class="btn cov-toggle" onclick="toggleCoverage(this)">字段覆盖与缺口 ▾</button>
+  </div>
+  <div class="cov-detail" id="covDetail" hidden>
+    <div class="cov-cols">
+      <div>
+        <h5>✅ 本页签已覆盖（字段全部来自 index.html 内嵌 payload，未估算）</h5>
+        <ul>
+          <li><b>KPI 六卡</b>：${(win.kpis || []).map(k => escapeHtml(k.label)).join('、')}，与主看板 index.html 同源同值。</li>
+          <li><b>活动表 ${cov.campaign_rows != null ? cov.campaign_rows : (win.campaigns || []).length} 条</b>：${(cov.campaign_fields_covered || []).map(escapeHtml).join('、')}；来源榜单以“花费Top / 风险”标记。</li>
+          <li><b>Portfolio 汇总 ${cov.portfolio_rows != null ? cov.portfolio_rows : (win.portfolios || []).length} 行 / 投放类型 ${cov.type_mix_rows != null ? cov.type_mix_rows : (win.type_mix || []).length} 行</b>：花费、销售额、订单、ACOS/ROAS 均为看板聚合值。</li>
+          <li><b>搜索范围</b>：活动名、Portfolio、活动 ID。</li>
+        </ul>
+      </div>
+      <div>
+        <h5>⚠️ 覆盖缺口与口径提示（缺失字段留空，不填占位数字）</h5>
+        <ul>${gaps.map(g => '<li>' + escapeHtml(g) + '</li>').join('')}</ul>
+      </div>
+    </div>
+  </div>`;
+}
+
+function archiveCoverageHtml() {
+  const win = W();
+  const cov = win.coverage || {};
   const c = cov.campaigns || {};
   const dg = cov.diagnostics || {};
   const ag = cov.ad_groups || {};
-  const w = m.window || {};
-  const gaps = Array.isArray(m.gaps) ? m.gaps : [];
-  const genAt = m.generated_at ? escapeHtml(String(m.generated_at).replace('T', ' ').slice(0, 19)) : '';
-
-  box.innerHTML = `
+  const w = activeWindowMeta();
+  const gaps = Array.isArray(win.gaps) ? win.gaps : [];
+  const genAt = coverageGeneratedAt();
+  return `
   <div class="cov-banner">
-    <span class="cov-dot">📦</span>
+    <span class="cov-tag archive">${escapeHtml(w.badge || '旧窗口存档')}</span>
     <div class="cov-text">
-      <b>本地重建数据</b>（非实时领星 MCP）：由 <code>build_detail_data.py</code> 使用仓库内
+      <b>旧窗口明细存档</b>（本地重建，非实时领星 MCP）：由 <code>build_detail_data.py</code> 使用仓库内
       <code>data/01–04 CSV</code> 与 <code>diagnostics.json</code> 生成
-      ${genAt ? '· 生成于 ' + genAt : ''}
-      ${w.start ? '· 数据窗口 ' + escapeHtml(w.start) + ' ~ ' + escapeHtml(w.end) : ''}
-      <br><span class="cov-sub">活动 ${c.rows != null ? c.rows : DATA.campaigns.length} 条
+      · 报告窗口 <b>${escapeHtml(windowRangeText(w))}</b>
+      ${genAt ? '· JSON 生成于 ' + genAt : ''}
+      <br><span class="cov-sub">活动 ${c.rows != null ? c.rows : (win.campaigns || []).length} 条
       · 诊断存档 ${dg.campaigns != null ? dg.campaigns : '—'} 个活动（${dg.issues != null ? dg.issues : 0} 条问题 / ${dg.positives != null ? dg.positives : 0} 条机会，沿用已交付存档未重算）
-      · 广告组明细可关联 ${ag.joinable_rows != null ? ag.joinable_rows : 0}/${ag.rows != null ? ag.rows : 0} 行</span>
+      · 广告组明细可关联 ${ag.joinable_rows != null ? ag.joinable_rows : 0}/${ag.rows != null ? ag.rows : 0} 行
+      · 本页签为旧一期窗口，勿与“新窗口看板”（${escapeHtml(windowRangeById('new') || '另一期窗口')}）数字混合汇总</span>
     </div>
     <button class="btn cov-toggle" onclick="toggleCoverage(this)">字段覆盖与缺口 ▾</button>
   </div>
@@ -480,20 +676,28 @@ function toggleCoverage(btn) {
 
 function buildSearchIndex() {
   searchHay.clear();
+  const win = W();
   const push = (cid, text) => {
     if (cid == null || !text) return;
     const key = String(cid);
     searchHay.set(key, (searchHay.get(key) || '') + ' ' + String(text).toLowerCase());
   };
-  DATA.campaigns.forEach(c => push(c.campaign_id, [c.name, c.portfolio_name].join(' ')));
-  (DATA.ad_groups || []).forEach(g => push(g.campaign_id, g.name));
-  (DATA.keywords || []).forEach(k => push(k.campaign_id, k.keyword_text));
-  (DATA.search_terms || []).forEach(s => push(s.campaign_id, [s.target_text, s.keyword_text].join(' ')));
+  (win.campaigns || []).forEach(c => push(c.campaign_id, [c.name, c.portfolio_name, c.campaign_id].join(' ')));
+  (win.ad_groups || []).forEach(g => push(g.campaign_id, g.name));
+  (win.keywords || []).forEach(k => push(k.campaign_id, k.keyword_text));
+  (win.search_terms || []).forEach(s => push(s.campaign_id, [s.target_text, s.keyword_text].join(' ')));
 }
 
 function init() {
-  buildSearchIndex();
+  activeWindowId = (DATA.meta && DATA.meta.default_window)
+    || ((DATA.meta.windows[0] || {}).id)
+    || Object.keys(DATA.windows)[0];
   document.getElementById('f_search').addEventListener('input', render);
+  const sev = document.getElementById('severityFilter');
+  if (sev) sev.style.display = activeWindowId === 'new' ? 'none' : '';
+  buildSearchIndex();
+  renderWindowTabs();
+  renderHeader();
   renderCoverage();
   render();
 }
@@ -508,7 +712,7 @@ function setFilter(f, btn) {
 
 function f(v) { const x = parseFloat(v); return isFinite(x) ? x : 0; }
 
-function getDiag(cid) { return DATA.diagnostics?.[cid] || { issues: [], positives: [] }; }
+function getDiag(cid) { return (W().diagnostics || {})[cid] || { issues: [], positives: [] }; }
 
 function getSeverity(c) {
   const d = getDiag(c.campaign_id);
@@ -521,7 +725,7 @@ function getSeverity(c) {
 
 function filterCampaigns() {
   const q = document.getElementById('f_search').value.trim().toLowerCase();
-  return DATA.campaigns.filter(c => {
+  return (W().campaigns || []).filter(c => {
     const sev = getSeverity(c);
     if (currentFilter !== 'all' && sev !== currentFilter) return false;
     if (q) {
@@ -533,25 +737,193 @@ function filterCampaigns() {
   });
 }
 
-// ============ RENDER ============
+// ============ RENDER 分派：new=看板快照视图；archive=旧存档诊断视图 ============
 function render() {
-  const campaigns = filterCampaigns();
+  if (activeWindowId === 'new') return renderNewMain();
+  return renderArchiveMain();
+}
 
-  // KPI
-  const spends = campaigns.reduce((s,c) => s + f(c.spends), 0);
-  const sales = campaigns.reduce((s,c) => s + f(c.sales), 0);
+function typeLabel(t) {
+  return ({ sp: 'SP 商品', hsa: 'SB 品牌', sd: 'SD 展示' })[String(t || '').toLowerCase()] || (t || '—');
+}
+
+function listSourcePills(c) {
+  const map = { top_spends: ['top', '花费 Top'], risk: ['risk', '风险'] };
+  return (c.in_lists || []).map(k => {
+    const pair = map[k] || ['top', k];
+    return `<span class="src-pill ${pair[0]}">${escapeHtml(pair[1])}</span>`;
+  }).join('');
+}
+
+// ---- 新窗口 KPI：直接渲染 index.html payload 的看板六卡（同源同值，不重算） ----
+function renderNewKpi() {
+  const el = document.getElementById('kpi');
+  const kpis = W().kpis || [];
+  el.innerHTML = kpis.map(k => {
+    const sub = [k.delta, k.detail].filter(Boolean).join(' · ');
+    return `<div class="kpi-card"><div class="label">${escapeHtml(k.label)}</div>
+      <div class="value">${escapeHtml(k.value)}</div>
+      <div class="sub">${escapeHtml(sub)}</div></div>`;
+  }).join('');
+}
+
+// ---- 新窗口汇总区：Portfolio 全量聚合 + 投放类型全量聚合 ----
+function renderNewSummary() {
+  const win = W();
+  const pfs = win.portfolios || [];
+  const types = win.type_mix || [];
+  const totalReported = (win.coverage || {}).reported_total_campaigns;
+  const pfRows = pfs.map(p => `
+    <tr>
+      <td>${escapeHtml(p.portfolio_name || '(未分组)')}</td>
+      <td class="num">${p.campaign_count != null ? p.campaign_count : '—'}</td>
+      <td class="num">$${f(p.spends).toLocaleString(undefined, { maximumFractionDigits: 0 })}</td>
+      <td class="num">$${f(p.sales).toLocaleString(undefined, { maximumFractionDigits: 0 })}</td>
+      <td class="num">${p.acos != null ? f(p.acos).toFixed(1) + '%' : '—'}</td>
+      <td class="num">${p.roas != null ? f(p.roas).toFixed(2) : '—'}</td>
+    </tr>`).join('');
+  const typeRows = types.map(t => {
+    const acos = f(t.sales) > 0 ? f(t.spends) / f(t.sales) * 100 : null;
+    return `<tr>
+      <td><span class="pill pill-${String(t.type || '').toLowerCase()}">${escapeHtml(typeLabel(t.type))}</span></td>
+      <td class="num">${t.count != null ? t.count : '—'}</td>
+      <td class="num">$${f(t.spends).toLocaleString(undefined, { maximumFractionDigits: 0 })}</td>
+      <td class="num">$${f(t.sales).toLocaleString(undefined, { maximumFractionDigits: 0 })}</td>
+      <td class="num">${t.orders != null ? t.orders : '—'}</td>
+      <td class="num">${acos != null ? acos.toFixed(1) + '%' : '—'}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="new-grid">
+    <div class="table-panel">
+      <div class="table-head"><h3>Portfolio 汇总</h3><span class="count">${pfs.length} 组 · 全量聚合</span></div>
+      <div style="overflow:auto; max-height:420px;"><table><thead><tr>
+        <th>Portfolio</th><th class="num">活动数</th><th class="num">花费</th><th class="num">销售额</th><th class="num">ACOS</th><th class="num">ROAS</th>
+      </tr></thead><tbody>${pfRows}</tbody></table></div>
+    </div>
+    <div class="table-panel">
+      <div class="table-head"><h3>投放类型汇总</h3><span class="count">${types.length} 类 · 全量聚合</span></div>
+      <div style="overflow:auto;"><table><thead><tr>
+        <th>类型</th><th class="num">活动数</th><th class="num">花费</th><th class="num">销售额</th><th class="num">订单</th><th class="num">ACOS</th>
+      </tr></thead><tbody>${typeRows}</tbody></table></div>
+      <p class="win-note">⚠️ 本页签活动级表格仅含主看板“花费 Top15 + 风险 30”并集 ${(win.campaigns || []).length} 条，并非全量 ${totalReported != null ? totalReported : '—'} 个活动；新窗口的关键词、搜索词、广告组与诊断明细未入库。请勿用这 ${(win.campaigns || []).length} 条活动的合计替代全量汇总，也不要与旧窗口页签数字混合或直接对比。</p>
+    </div>
+  </div>`;
+}
+
+// ---- 新窗口活动展开行：只展示 payload 已有字段，缺失明细明确说明，不补数 ----
+function newDetailHtml(c) {
+  const stateMap = { enabled: '🟢 enabled', paused: '⏸ paused', archived: '📦 archived' };
+  return `<div class="detail-block">
+    <div class="nd-fields">
+      <span>活动 ID：<b>${escapeHtml(c.campaign_id)}</b></span>
+      <span>状态：<b>${escapeHtml(stateMap[c.state] || c.state || '未知')}</b></span>
+      <span>订单：<b>${c.orders != null ? c.orders : '—'}</b></span>
+      <span>CPC：<b>${c.cpc != null ? '$' + f(c.cpc).toFixed(2) : '快照未提供'}</b></span>
+      <span>来源榜单：${listSourcePills(c) || '—'}</span>
+    </div>
+    <div style="font-size:12.5px; color:#9ca3af; line-height:1.7;">
+      新窗口看板快照（报告窗口 ${escapeHtml(windowRangeText())}）仅包含聚合 KPI、Portfolio/类型汇总与榜单活动字段，
+      没有该活动的诊断建议、广告组、关键词或搜索词明细（对应 MCP 明细未入库，当前环境无领星 MCP 授权，不估算补全）。
+      可前往“旧窗口明细存档”页签查看同一活动在上一窗口（${escapeHtml(windowRangeById('archive') || '旧窗口')}）的诊断与子表；两期窗口不同，数字不可直接对比或混合汇总。
+    </div>
+    <div style="margin-top:8px;"><button class="btn" onclick="viewInArchive('${escapeHtml(c.campaign_id)}')">📂 在旧窗口存档中查看该活动 →</button></div>
+  </div>`;
+}
+
+function viewInArchive(cid) {
+  if (!DATA.windows.archive) { alert('当前数据包不含旧窗口存档'); return; }
+  switchWindow('archive');
+  state.expanded.add(String(cid));
+  render();
+  setTimeout(() => {
+    let node = null;
+    try { node = document.querySelector(`[data-cid="${CSS.escape(String(cid))}"]`); } catch (e) { node = null; }
+    if (node && node.scrollIntoView) node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 120);
+}
+
+function newCampaignRow(c) {
+  const acos = f(c.acos);
+  const typeClass = `pill-${(c.sponsored_type || '').toLowerCase()}`;
+  const lxUrl = linkConfig.buildUrl(c.campaign_id, c.sponsored_type);
+  const expanded = state.expanded.has(String(c.campaign_id));
+  const stateIcon = { enabled: '🟢', paused: '⏸', archived: '📦' }[c.state] || '';
+  return `<tr data-cid="${escapeHtml(c.campaign_id)}" onclick="toggleDetail('${escapeHtml(c.campaign_id)}')" class="${expanded ? 'expanded' : ''}">
+    <td style="font-weight:500;">${escapeHtml(c.name || '(无)')}<br><span style="display:inline-block;margin-top:3px;">${listSourcePills(c)}</span></td>
+    <td style="color:#6b7280;">${escapeHtml(c.portfolio_name || '未分组')}</td>
+    <td><span class="pill ${typeClass}">${escapeHtml(typeLabel(c.sponsored_type))}</span></td>
+    <td style="white-space:nowrap;">${stateIcon} ${escapeHtml(c.state || '—')}</td>
+    <td class="num">$${f(c.spends).toFixed(0)}</td>
+    <td class="num">$${f(c.sales).toFixed(0)}</td>
+    <td class="num ${acos >= 50 ? 'warn' : acos <= 20 ? 'ok' : ''}">${acos.toFixed(1)}%</td>
+    <td class="num">${f(c.roas).toFixed(2)}</td>
+    <td>${lxUrl ? `<a href="${lxUrl}" target="_blank" onclick="event.stopPropagation()">🔗</a>` : ''}</td>
+  </tr>`;
+}
+
+function renderNewMain() {
+  const campaigns = filterCampaigns();
+  renderNewKpi();
+  let html = renderNewSummary();
+
+  if (campaigns.length) {
+    const sorted = [...campaigns].sort(compareRows);
+    html += `<div class="section-head">
+      <h2>📋 榜单活动明细</h2><span class="badge">${campaigns.length}</span>
+      <span class="desc">花费 Top15 + 风险 30 并集（默认按花费降序）· 点击行展开</span>
+    </div><div class="table-panel">
+      <div class="table-head"><h3>活动列表（新窗口看板快照）</h3><span class="count">${campaigns.length} 条</span></div>
+      <div style="overflow:auto; max-height:640px;"><table><thead><tr>
+        <th onclick="sortBy('name')">活动名 / 来源</th>
+        <th onclick="sortBy('portfolio_name')">Portfolio</th>
+        <th onclick="sortBy('sponsored_type')">类型</th>
+        <th>状态</th>
+        <th class="num" onclick="sortBy('spends')">花费</th>
+        <th class="num" onclick="sortBy('sales')">销售额</th>
+        <th class="num" onclick="sortBy('acos')">ACOS</th>
+        <th class="num" onclick="sortBy('roas')">ROAS</th>
+        <th>跳转</th>
+      </tr></thead><tbody>`;
+    sorted.forEach(c => {
+      html += newCampaignRow(c);
+      if (state.expanded.has(String(c.campaign_id))) {
+        html += `<tr class="expanded-row"><td colspan="9">${newDetailHtml(c)}</td></tr>`;
+      }
+    });
+    html += `</tbody></table></div></div>`;
+  } else {
+    html += `<div class="empty" style="padding:80px 20px;">
+      <div style="font-size:42px; margin-bottom:14px;">🔍</div>
+      <b style="font-size:16px;">没有匹配的活动</b><br><br>
+      <span style="font-size:13px;">尝试更换关键词（新窗口可搜活动名 / Portfolio / 活动 ID），或清空搜索框。</span>
+    </div>`;
+  }
+
+  document.getElementById('main').innerHTML = html;
+}
+
+// ---- 旧窗口存档视图：诊断卡片 + 全量活动表（原 v1 渲染逻辑，数据源改为当前 archive 窗口） ----
+function archiveKpiHtml(campaigns) {
+  const win = W();
+  const spends = campaigns.reduce((s, c) => s + f(c.spends), 0);
+  const sales = campaigns.reduce((s, c) => s + f(c.sales), 0);
   const critCount = campaigns.filter(c => getSeverity(c) === 'critical').length;
   const warnCount = campaigns.filter(c => getSeverity(c) === 'warn').length;
   const posCount = campaigns.filter(c => getSeverity(c) === 'pos').length;
-
-  document.getElementById('kpi').innerHTML = `
-    <div class="kpi-card"><div class="label">筛选活动</div><div class="value">${campaigns.length}</div><div class="sub">共 ${DATA.campaigns.length} 活动</div></div>
+  return `
+    <div class="kpi-card"><div class="label">筛选活动</div><div class="value">${campaigns.length}</div><div class="sub">共 ${(win.campaigns || []).length} 活动</div></div>
     <div class="kpi-card critical"><div class="label">🔴 Critical</div><div class="value">${critCount}</div><div class="sub">需立即处理</div></div>
     <div class="kpi-card warn"><div class="label">🟠 Warning</div><div class="value">${warnCount}</div><div class="sub">建议关注</div></div>
     <div class="kpi-card pos"><div class="label">🟢 机会</div><div class="value">${posCount}</div><div class="sub">可扩投</div></div>
-    <div class="kpi-card"><div class="label">总花费</div><div class="value">$${spends.toLocaleString(undefined,{maximumFractionDigits:0})}</div><div class="sub">销售额 $${sales.toLocaleString(undefined,{maximumFractionDigits:0})}</div></div>
-    <div class="kpi-card"><div class="label">综合 ACOS</div><div class="value">${sales>0?(spends/sales*100).toFixed(1):'—'}%</div><div class="sub">ROAS ${spends>0?(sales/spends).toFixed(2):'—'}</div></div>
+    <div class="kpi-card"><div class="label">总花费</div><div class="value">$${spends.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div><div class="sub">销售额 $${sales.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div></div>
+    <div class="kpi-card"><div class="label">综合 ACOS</div><div class="value">${sales > 0 ? (spends / sales * 100).toFixed(1) : '—'}%</div><div class="sub">ROAS ${spends > 0 ? (sales / spends).toFixed(2) : '—'}</div></div>
   `;
+}
+
+function renderArchiveMain() {
+  const campaigns = filterCampaigns();
+
+  document.getElementById('kpi').innerHTML = archiveKpiHtml(campaigns);
 
   // 按 severity 分组
   const groups = { critical: [], warn: [], info: [], pos: [], normal: [] };
@@ -629,7 +1001,7 @@ function campaignCard(c, sev) {
     adviceHtml += `<div class="advice-brief ${cls}"><b>${a.title}</b><br><small>${a.detail}</small></div>`;
   });
 
-  return `<div class="campaign-card ${sev}">
+  return `<div class="campaign-card ${sev}" data-cid="${escapeHtml(c.campaign_id)}">
     <div class="head">
       <div class="name">
         ${c.name || '(无)'}
@@ -656,7 +1028,7 @@ function campaignCard(c, sev) {
 function compareRows(a, b) {
   const k = state.sortField || 'spends';
   const dir = state.sortDir === 'asc' ? 1 : -1;
-  if (['spends', 'sales', 'acos'].includes(k)) return (f(a[k]) - f(b[k])) * dir;
+  if (['spends', 'sales', 'acos', 'roas', 'orders'].includes(k)) return (f(a[k]) - f(b[k])) * dir;
   return String(a[k] || '').localeCompare(String(b[k] || ''), 'zh-Hans-CN') * dir;
 }
 
@@ -673,7 +1045,7 @@ function normalRow(c) {
 
   const lxUrl = linkConfig.buildUrl(c.campaign_id, c.sponsored_type);
 
-  return `<tr onclick="toggleDetail('${c.campaign_id}')" class="${state.expanded.has(c.campaign_id)?'expanded':''} ${sev==='critical'?'critical-row':''}">
+  return `<tr data-cid="${escapeHtml(c.campaign_id)}" onclick="toggleDetail('${c.campaign_id}')" class="${state.expanded.has(c.campaign_id)?'expanded':''} ${sev==='critical'?'critical-row':''}">
     <td style="font-weight:500;">${c.name || '(无)'}</td>
     <td style="color:#6b7280;">${c.portfolio_name || '未分组'}</td>
     <td><span class="pill ${typeClass}">${(c.sponsored_type||'').toUpperCase()}</span></td>
@@ -685,10 +1057,12 @@ function normalRow(c) {
   </tr>`;
 }
 
-// 展开详情的内部区块（表格行与活动卡片共用）
+// 展开详情的内部区块（表格行与活动卡片共用；仅 archive 窗口有广告组/诊断数据）
 function detailBlocksHtml(c) {
   const d = getDiag(c.campaign_id);
-  const groups = DATA.ad_groups.filter(g => String(g.campaign_id) === String(c.campaign_id));
+  const agCov = ((W().coverage || {}).ad_groups) || {};
+  const totalCampaigns = (W().campaigns || []).length;
+  const groups = (W().ad_groups || []).filter(g => String(g.campaign_id) === String(c.campaign_id));
   let html = `<div class="detail-block"><h5>⚡ 优化建议（${d.issues.length + d.positives.length} 条）</h5>`;
   [...d.issues, ...d.positives].forEach(a => {
     const cls = a.level === 'critical' ? 'critical' : a.level === 'warn' ? 'warn' : a.level === 'pos' ? 'pos' : 'info';
@@ -711,7 +1085,7 @@ function detailBlocksHtml(c) {
     html += `</div>`;
   } else {
     html += `<div class="detail-block"><h5>📦 广告组</h5>
-      <div style="font-size:12.5px; color:#9ca3af; line-height:1.6;">仓库快照中没有可关联到该活动的广告组行（02_ad_groups.csv 仅 400 行 Top-N 导出，覆盖 60/994 个本页活动），非页面出错或广告组为空。</div>
+      <div style="font-size:12.5px; color:#9ca3af; line-height:1.6;">仓库快照中没有可关联到该活动的广告组行（02_ad_groups.csv 为 400 行 Top-N 导出，仅覆盖 ${agCov.matched_campaigns != null ? agCov.matched_campaigns : '—'}/${totalCampaigns} 个本页活动），非页面出错或广告组为空。</div>
     </div>`;
   }
   return html;
@@ -733,7 +1107,8 @@ function sortBy(f) {
   render();
 }
 function exportCSV() {
-  if (!DATA || !Array.isArray(DATA.campaigns)) {
+  const win = W();
+  if (!DATA || !Array.isArray(win.campaigns)) {
     alert('数据尚未加载成功，无法导出。请先按页面提示恢复 data/ad_detail_data.json。');
     return;
   }
@@ -741,7 +1116,8 @@ function exportCSV() {
   const cols = ['name','sponsored_type','portfolio_name','state','spends','sales','orders','acos','roas','cpc'];
   let csv = cols.join(',') + '\n';
   rows.forEach(c => csv += cols.map(k => `"${(c[k]??'').toString().replace(/"/g,'""')}"`).join(',') + '\n');
-  downloadBlob(['\uFEFF' + csv], `campaigns_${rows.length}.csv`);
+  const wid = activeWindowId || 'window';
+  downloadBlob(['\uFEFF' + csv], `campaigns_${wid}_${rows.length}.csv`);
 }
 
 // ============ LINK CONFIG ============
