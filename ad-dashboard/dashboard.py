@@ -496,7 +496,7 @@ def build_dashboard_blocks(payload: dict) -> list[dict]:
             "kind": "note",
             "id": "source-note",
             "title": "数据源说明",
-            "body": "本看板数据来自领星 ERP MCP 的 ad_campaign_report（负责人 AI推广, uid=10890521, 店铺 B-US, profile_id=415169050384855）和 ad_portfolio_report_shop。覆盖 2026-11-22 至 2026-12-21 共 30 天窗口。建议每日刷新一次数据快照，自动化写入 data/snapshots/ 后再运行 dashboard.py 重新生成。",
+            "body": f"本看板数据来自领星 ERP MCP 的 ad_campaign_report（负责人 AI推广, uid=10890521, 店铺 B-US, profile_id=415169050384855）和 ad_portfolio_report_shop。报告窗口 {payload['reportRange']}（取自快照 report_range，首尾含）。建议每日刷新一次数据快照，自动化写入 data/snapshots/ 后再运行 dashboard.py 重新生成。",
             "compact": False,
         },
     ])
