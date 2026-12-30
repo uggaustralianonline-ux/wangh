@@ -826,6 +826,21 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
     return true;
   }
 
+  function formatCell(value, format) {
+    if (value == null || value === "") return "";
+    const numeric = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(numeric)) return String(value);
+    if (format === "money") {
+      return "$" + numeric.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+    if (format === "pct") return numeric.toFixed(1) + "%";
+    if (format === "roas") return numeric.toFixed(2);
+    return String(value);
+  }
+
   window.setupDashboardRuntime = function setupDashboardRuntime(config) {
     const chartFactories = config.chartFactories || {};
     const sourceMap = config.sourceMap || {};
@@ -898,7 +913,9 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
             const tr = document.createElement("tr");
             tableConfig.columns.forEach((column) => {
               const td = document.createElement("td");
-              td.textContent = row[column.field] == null ? "" : String(row[column.field]);
+              td.textContent = column.format
+                ? formatCell(row[column.field], column.format)
+                : (row[column.field] == null ? "" : String(row[column.field]));
               if (column.numeric) td.className = "num";
               tr.appendChild(td);
             });
@@ -1086,7 +1103,7 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
             data: rows.map(r => ({
               value: r.spends,
               itemStyle: { color: acosColor(r.acos) },
-              label: { show: true, position: "right", formatter: `ACOS ${d => rows[d.dataIndex].acos.toFixed(1)}%` }
+              label: { show: true, position: "right", formatter: (d) => `ACOS ${rows[d.dataIndex].acos.toFixed(1)}%` }
             })),
             barMaxWidth: 22
           }]
@@ -1107,7 +1124,7 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
             data: rows.map(r => ({
               value: r.spends,
               itemStyle: { color: acosColor(r.acos) },
-              label: { show: true, position: "right", formatter: `$ ${d => "$" + rows[d.dataIndex].spends.toFixed(0)}` }
+              label: { show: true, position: "right", formatter: (d) => "$" + rows[d.dataIndex].spends.toFixed(0) }
             })),
             barMaxWidth: 20
           }]

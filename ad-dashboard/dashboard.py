@@ -1123,7 +1123,7 @@ def build_html(payload: dict) -> str:
             data: rows.map(r => ({{
               value: r.spends,
               itemStyle: {{ color: acosColor(r.acos) }},
-              label: {{ show: true, position: "right", formatter: `ACOS ${{d => rows[d.dataIndex].acos.toFixed(1)}}%` }}
+              label: {{ show: true, position: "right", formatter: (d) => `ACOS ${{rows[d.dataIndex].acos.toFixed(1)}}%` }}
             }})),
             barMaxWidth: 22
           }}]
@@ -1144,7 +1144,7 @@ def build_html(payload: dict) -> str:
             data: rows.map(r => ({{
               value: r.spends,
               itemStyle: {{ color: acosColor(r.acos) }},
-              label: {{ show: true, position: "right", formatter: `$ ${{d => "$" + rows[d.dataIndex].spends.toFixed(0)}}` }}
+              label: {{ show: true, position: "right", formatter: (d) => "$" + rows[d.dataIndex].spends.toFixed(0) }}
             }})),
             barMaxWidth: 20
           }}]

@@ -44,6 +44,21 @@
     return true;
   }
 
+  function formatCell(value, format) {
+    if (value == null || value === "") return "";
+    const numeric = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(numeric)) return String(value);
+    if (format === "money") {
+      return "$" + numeric.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+    if (format === "pct") return numeric.toFixed(1) + "%";
+    if (format === "roas") return numeric.toFixed(2);
+    return String(value);
+  }
+
   window.setupDashboardRuntime = function setupDashboardRuntime(config) {
     const chartFactories = config.chartFactories || {};
     const sourceMap = config.sourceMap || {};
@@ -116,7 +131,9 @@
             const tr = document.createElement("tr");
             tableConfig.columns.forEach((column) => {
               const td = document.createElement("td");
-              td.textContent = row[column.field] == null ? "" : String(row[column.field]);
+              td.textContent = column.format
+                ? formatCell(row[column.field], column.format)
+                : (row[column.field] == null ? "" : String(row[column.field]));
               if (column.numeric) td.className = "num";
               tr.appendChild(td);
             });
