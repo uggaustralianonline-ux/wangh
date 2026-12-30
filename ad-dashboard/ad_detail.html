@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>广告优化中心 · B-US · AI推广</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: #f5f7fb; font-family: -apple-system, "Segoe UI", "PingFang SC", Arial, sans-serif; color: #1f2330; font-size: 14px; }
+
+/* ========== TOPBAR ========== */
+.topbar { position: sticky; top: 0; z-index: 50; background: #fff; border-bottom: 1px solid #e8ecf2; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+.topbar-inner { max-width: 1400px; margin: 0 auto; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.topbar h1 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+.topbar .meta { color: #6b7280; font-size: 12px; margin-top: 2px; }
+.topbar .actions { display: flex; gap: 8px; }
+
+/* ========== SEARCH BAR ========== */
+.searchbar { max-width: 1400px; margin: 16px auto 0; padding: 0 24px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.search-input-wrap { flex: 1; min-width: 280px; position: relative; }
+.search-input-wrap input {
+  width: 100%; height: 44px; padding: 0 16px 0 44px;
+  border: 1.5px solid #e8ecf2; border-radius: 12px;
+  background: #fff; font-size: 15px; color: #1f2330;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.search-input-wrap input:focus { outline: none; border-color: #6979F8; box-shadow: 0 0 0 3px rgba(105,121,248,0.12); }
+.search-input-wrap::before { content: '🔍'; position: absolute; left: 14px; top: 50%; transform: translateY(-50%); font-size: 16px; }
+
+.quick-filter {
+  display: flex; gap: 6px; flex-wrap: wrap;
+}
+.qf-btn {
+  padding: 8px 14px; border: 1.5px solid #e8ecf2; border-radius: 10px;
+  background: #fff; color: #4b5563; cursor: pointer; font-size: 13px; font-weight: 500;
+  transition: all 0.15s; white-space: nowrap;
+}
+.qf-btn:hover { border-color: #6979F8; color: #6979F8; }
+.qf-btn.active { background: #6979F8; color: #fff; border-color: #6979F8; }
+.qf-btn.critical.active { background: #E25F5F; border-color: #E25F5F; }
+.qf-btn.warn.active { background: #f59e0b; border-color: #f59e0b; }
+.qf-btn.pos.active { background: #10b981; border-color: #10b981; }
+
+/* ========== KPI STRIP ========== */
+.kpi-strip { max-width: 1400px; margin: 20px auto; padding: 0 24px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+.kpi-card {
+  padding: 16px 18px; border-radius: 14px; background: #fff;
+  border: 1px solid #e8ecf2; position: relative; overflow: hidden;
+}
+.kpi-card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: #6979F8; }
+.kpi-card.critical::before { background: #E25F5F; }
+.kpi-card.warn::before { background: #f59e0b; }
+.kpi-card.pos::before { background: #10b981; }
+.kpi-card .label { font-size: 12px; color: #6b7280; font-weight: 500; text-transform: uppercase; letter-spacing: 0.03em; }
+.kpi-card .value { font-size: 28px; font-weight: 700; margin-top: 6px; letter-spacing: -0.02em; }
+.kpi-card .sub { font-size: 11px; color: #9ca3af; margin-top: 4px; }
+.kpi-card.critical .value { color: #E25F5F; }
+
+/* ========== MAIN ========== */
+.main { max-width: 1400px; margin: 0 auto; padding: 0 24px 60px; }
+
+/* ========== SECTION HEADERS ========== */
+.section-head { display: flex; align-items: center; gap: 10px; margin: 28px 0 14px; }
+.section-head h2 { font-size: 18px; font-weight: 700; }
+.section-head .badge { padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+.section-head .badge.crit { background: #fee2e2; color: #E25F5F; }
+.section-head .badge.warn { background: #fef3c7; color: #b45309; }
+.section-head .badge.info { background: #dbeafe; color: #2563eb; }
+.section-head .badge.pos { background: #d1fae5; color: #059669; }
+.section-head .desc { color: #6b7280; font-size: 13px; }
+
+/* ========== CAMPAIGN CARDS (CRITICAL/WARNING) ========== */
+.campaign-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.campaign-card {
+  background: #fff; border-radius: 14px; padding: 16px 18px;
+  border: 1px solid #e8ecf2; border-left: 4px solid #E25F5F;
+  transition: box-shadow 0.2s;
+}
+.campaign-card:hover { box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+.campaign-card.warn { border-left-color: #f59e0b; }
+.campaign-card.info { border-left-color: #3b82f6; }
+.campaign-card.pos { border-left-color: #10b981; }
+
+.campaign-card .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.campaign-card .name { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.campaign-card .name .pf { color: #6b7280; font-weight: 400; font-size: 12px; display: block; margin-top: 2px; }
+.campaign-card .metrics { display: flex; gap: 14px; font-size: 12px; color: #6b7280; }
+.campaign-card .metrics b { color: #1f2330; font-size: 14px; }
+.campaign-card .metrics .acos-bad { color: #E25F5F; font-weight: 700; }
+.campaign-card .metrics .acos-ok { color: #10b981; font-weight: 600; }
+
+.campaign-card .actions-row { display: flex; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #f3f4f6; }
+.advice-brief { background: #fef2f2; border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13px; color: #991b1b; line-height: 1.5; }
+.advice-brief.warn { background: #fffbeb; color: #92400e; }
+.advice-brief.info { background: #eff6ff; color: #1e40af; }
+.advice-brief.pos { background: #ecfdf5; color: #065f46; }
+
+/* ========== TABLE (normal view) ========== */
+.table-panel { background: #fff; border-radius: 14px; border: 1px solid #e8ecf2; overflow: hidden; }
+.table-head { padding: 14px 18px; border-bottom: 1px solid #e8ecf2; display: flex; justify-content: space-between; align-items: center; }
+.table-head h3 { font-size: 15px; font-weight: 600; }
+.table-head .count { color: #6b7280; font-size: 13px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th {
+  position: sticky; top: 0; background: #f9fafb; color: #374151;
+  font-weight: 600; text-align: left; padding: 12px 14px;
+  border-bottom: 2px solid #e5e7eb; cursor: pointer; white-space: nowrap;
+  user-select: none; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em;
+  z-index: 5;
+}
+th:hover { background: #f3f4f6; }
+td { padding: 12px 14px; border-bottom: 1px solid #f3f4f6; vertical-align: middle; }
+tbody tr { cursor: pointer; transition: background 0.1s; }
+tbody tr:hover { background: #f8faff; }
+tbody tr.expanded { background: #eef3ff; }
+tbody tr.critical-row { border-left: 3px solid #E25F5F; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.warn { color: #E25F5F; font-weight: 700; }
+td.ok { color: #10b981; font-weight: 600; }
+
+/* ========== PILLS ========== */
+.pill { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+.pill-sp { background: #dbeafe; color: #1d4ed8; }
+.pill-sb { background: #d1fae5; color: #047857; }
+.pill-sd { background: #ffedd5; color: #c2410c; }
+.pill-hsa { background: #ede9fe; color: #6d28d9; }
+.pill-enabled { background: #d1fae5; color: #059669; }
+.pill-paused { background: #fef3c7; color: #b45309; }
+.pill-archived { background: #f3f4f6; color: #6b7280; }
+
+/* ========== ADVICE ITEM ========== */
+.advice-item { padding: 12px 14px; border-radius: 10px; margin: 6px 0; font-size: 13.5px; }
+.advice-item.critical { background: #fef2f2; border-left: 3px solid #E25F5F; }
+.advice-item.warn { background: #fffbeb; border-left: 3px solid #f59e0b; }
+.advice-item.info { background: #eff6ff; border-left: 3px solid #3b82f6; }
+.advice-item.pos { background: #ecfdf5; border-left: 3px solid #10b981; }
+.advice-item b { display: block; font-size: 14px; margin-bottom: 4px; }
+.advice-item b .lvl { padding: 2px 8px; border-radius: 10px; font-size: 10.5px; margin-right: 8px; color: #fff; font-weight: 600; }
+.advice-item small { color: #6b7280; font-size: 12.5px; line-height: 1.5; }
+
+/* ========== BUTTONS ========== */
+.btn { padding: 8px 16px; border: 1.5px solid #e8ecf2; border-radius: 10px; background: #fff; color: #374151; cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; transition: all 0.15s; }
+.btn:hover { background: #f9fafb; border-color: #d1d5db; }
+.btn-primary { background: #6979F8; color: #fff; border-color: #6979F8; }
+.btn-primary:hover { background: #5a6ae6; }
+.btn-link { color: #6979F8; text-decoration: none; font-weight: 600; font-size: 13px; }
+.btn-link:hover { text-decoration: underline; }
+
+/* ========== PORTFOLIO CARDS ========== */
+.pf-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.pf-card {
+  background: #fff; border-radius: 14px; padding: 18px;
+  border: 1px solid #e8ecf2; cursor: pointer; transition: all 0.2s;
+}
+.pf-card:hover { border-color: #6979F8; box-shadow: 0 4px 20px rgba(105,121,248,0.15); transform: translateY(-2px); }
+.pf-card h4 { font-size: 15px; font-weight: 600; margin-bottom: 10px; }
+.pf-card .pf-row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; color: #6b7280; }
+.pf-card .pf-row b { color: #1f2330; }
+.pf-card .pf-bar { height: 6px; background: #f3f4f6; border-radius: 3px; margin-top: 12px; overflow: hidden; }
+.pf-card .pf-bar-fill { height: 100%; background: #E25F5F; border-radius: 3px; }
+
+/* ========== MODAL ========== */
+.modal-overlay { display: none; position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; backdrop-filter: blur(4px); }
+.modal-overlay.open { display: flex; }
+.modal-box { background: #fff; border-radius: 16px; padding: 28px; width: 560px; max-width: 92vw; box-shadow: 0 20px 60px rgba(0,0,0,0.25); }
+.modal-box h3 { font-size: 18px; margin-bottom: 10px; }
+.modal-box p { color: #6b7280; font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
+.modal-box textarea { width: 100%; height: 70px; padding: 12px; border: 1.5px solid #e8ecf2; border-radius: 10px; font: inherit; font-size: 13px; word-break: break-all; }
+.modal-box textarea:focus { outline: none; border-color: #6979F8; }
+.modal-preview { margin-top: 12px; padding: 12px; border-radius: 10px; font-size: 12.5px; word-break: break-all; }
+
+/* ========== EXPANDED ROW ========== */
+.expanded-row td { background: #f8faff; padding: 16px; }
+.detail-block { padding: 12px 16px; background: #fff; border-radius: 10px; border: 1px solid #e8ecf2; }
+.detail-block + .detail-block { margin-top: 8px; }
+.detail-block h5 { font-size: 13px; color: #6b7280; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.03em; }
+
+/* ========== EMPTY ========== */
+.empty { text-align: center; padding: 60px; color: #9ca3af; }
+.empty b { color: #374151; }
+
+/* ========== RESPONSIVE ========== */
+@media (max-width: 1100px) {
+  .kpi-strip { grid-template-columns: repeat(3, 1fr); }
+  .campaign-grid { grid-template-columns: 1fr; }
+  .pf-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 700px) {
+  .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+  .topbar-inner, .main, .searchbar { padding-left: 16px; padding-right: 16px; }
+}
+</style>
+</head>
+<body>
+
+<!-- TOPBAR -->
+<div class="topbar">
+  <div class="topbar-inner">
+    <div>
+      <h1>🎯 广告优化中心</h1>
+      <div class="meta">B-US · AI推广 · 近30天（2026-11-22 ~ 2026-12-21）· 领星 ERP</div>
+    </div>
+    <div class="actions">
+      <button class="btn" onclick="exportCSV()">⬇️ 导出</button>
+    </div>
+  </div>
+</div>
+
+<!-- SEARCH BAR -->
+<div class="searchbar">
+  <div class="search-input-wrap">
+    <input type="text" id="f_search" placeholder="搜索活动名、Portfolio、关键词...">
+  </div>
+  <div class="quick-filter">
+    <button class="qf-btn active" data-f="all" onclick="setFilter('all', this)">全部</button>
+    <button class="qf-btn critical" data-f="critical" onclick="setFilter('critical', this)">🔴 Critical</button>
+    <button class="qf-btn warn" data-f="warn" onclick="setFilter('warn', this)">🟠 Warning</button>
+    <button class="qf-btn" data-f="info" onclick="setFilter('info', this)">🔵 Info</button>
+    <button class="qf-btn pos" data-f="pos" onclick="setFilter('pos', this)">🟢 机会</button>
+  </div>
+</div>
+
+<!-- KPI -->
+<div class="kpi-strip" id="kpi"></div>
+
+<!-- MAIN -->
+<div class="main" id="main"></div>
+
+<!-- LINK MODAL -->
+<div class="modal-overlay" id="linkModal">
+  <div class="modal-box">
+    <h3>🔗 配置领星跳转链接</h3>
+    <p>打开领星 ERP → 广告 → 任意活动详情页，把浏览器地址栏 URL 粘贴进来。<br>系统会自动识别 campaign_id 位置。</p>
+    <div style="background:#f9fafb; padding:10px; border-radius:8px; margin-bottom:12px; font-size:12px; color:#6b7280;">
+      示例：<code>https://erp.lingxing.com/ad/campaign?profile_id=xxx&campaign_id=xxx</code>
+    </div>
+    <textarea id="linkTemplateInput" placeholder="粘贴领星 URL..."></textarea>
+    <div id="linkPreview" class="modal-preview" style="display:none;"></div>
+    <div style="margin-top:16px; display:flex; gap:8px; justify-content:flex-end;">
+      <button class="btn" onclick="closeConfigModal()">取消</button>
+      <button class="btn btn-primary" onclick="saveConfig()">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let DATA = null;
+let currentFilter = 'all';
+let state = { expanded: new Set(), sortField: 'spends', sortDir: 'desc' };
+
+// 领星广告活动 URL 模板（硬编码 B-US 店铺）
+// https://ads.lingxing.com/amazon/campaign-detail?advertisingIdMap={"profileId":"415169050384855","campaignId":"xxx"}&ggType=sp&name=advertisingList&k=xxx
+const LX_PROFILE_ID = '415169050384855';
+function buildLingxingUrl(campaignId, sponsoredType) {
+  if (!campaignId) return null;
+  const ggType = (sponsoredType || 'sp').toLowerCase(); // sp/sb/sd
+  const map = encodeURIComponent(JSON.stringify({
+    profileId: LX_PROFILE_ID,
+    campaignId: String(campaignId),
+  }));
+  return `https://ads.lingxing.com/amazon/campaign-detail?advertisingIdMap=${map}&ggType=${ggType}&name=advertisingList&k=${campaignId}`;
+}
+let linkConfig = { buildUrl: (cid, st) => buildLingxingUrl(cid, st) };
+
+// ============ LOAD ============
+fetch('data/ad_detail_data.json')
+  .then(r => r.json())
+  .then(d => { DATA = d; init(); })
+  .catch(() => document.getElementById('main').innerHTML = '<div class="empty">❌ 数据加载失败 · 请用 HTTP server 打开</div>');
+
+function init() {
+  document.getElementById('f_search').addEventListener('input', render);
+  render();
+}
+
+// ============ FILTER ============
+function setFilter(f, btn) {
+  currentFilter = f;
+  document.querySelectorAll('.qf-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  render();
+}
+
+function f(v) { const x = parseFloat(v); return isFinite(x) ? x : 0; }
+
+function getDiag(cid) { return DATA.diagnostics?.[cid] || { issues: [], positives: [] }; }
+
+function getSeverity(c) {
+  const d = getDiag(c.campaign_id);
+  if (d.issues.some(i => i.level === 'critical')) return 'critical';
+  if (d.issues.some(i => i.level === 'warn')) return 'warn';
+  if (d.issues.some(i => i.level === 'info')) return 'info';
+  if (d.positives.length) return 'pos';
+  return 'normal';
+}
+
+function filterCampaigns() {
+  const q = document.getElementById('f_search').value.trim().toLowerCase();
+  return DATA.campaigns.filter(c => {
+    const sev = getSeverity(c);
+    if (currentFilter !== 'all' && sev !== currentFilter) return false;
+    if (q) {
+      const pf = (c.portfolio_name || '').toLowerCase();
+      const name = (c.name || '').toLowerCase();
+      if (!name.includes(q) && !pf.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+// ============ RENDER ============
+function render() {
+  const campaigns = filterCampaigns();
+
+  // KPI
+  const spends = campaigns.reduce((s,c) => s + f(c.spends), 0);
+  const sales = campaigns.reduce((s,c) => s + f(c.sales), 0);
+  const critCount = campaigns.filter(c => getSeverity(c) === 'critical').length;
+  const warnCount = campaigns.filter(c => getSeverity(c) === 'warn').length;
+  const posCount = campaigns.filter(c => getSeverity(c) === 'pos').length;
+
+  document.getElementById('kpi').innerHTML = `
+    <div class="kpi-card"><div class="label">筛选活动</div><div class="value">${campaigns.length}</div><div class="sub">共 ${DATA.campaigns.length} 活动</div></div>
+    <div class="kpi-card critical"><div class="label">🔴 Critical</div><div class="value">${critCount}</div><div class="sub">需立即处理</div></div>
+    <div class="kpi-card warn"><div class="label">🟠 Warning</div><div class="value">${warnCount}</div><div class="sub">建议关注</div></div>
+    <div class="kpi-card pos"><div class="label">🟢 机会</div><div class="value">${posCount}</div><div class="sub">可扩投</div></div>
+    <div class="kpi-card"><div class="label">总花费</div><div class="value">$${spends.toLocaleString(undefined,{maximumFractionDigits:0})}</div><div class="sub">销售额 $${sales.toLocaleString(undefined,{maximumFractionDigits:0})}</div></div>
+    <div class="kpi-card"><div class="label">综合 ACOS</div><div class="value">${sales>0?(spends/sales*100).toFixed(1):'—'}%</div><div class="sub">ROAS ${spends>0?(sales/spends).toFixed(2):'—'}</div></div>
+  `;
+
+  // 按 severity 分组
+  const groups = { critical: [], warn: [], info: [], pos: [], normal: [] };
+  campaigns.forEach(c => groups[getSeverity(c)].push(c));
+
+  let html = '';
+
+  // === CRITICAL CARDS ===
+  if (groups.critical.length) {
+    html += `<div class="section-head">
+      <h2>🔴 需立即处理</h2><span class="badge crit">${groups.critical.length}</span>
+      <span class="desc">ACOS 严重超标 / 有点击无转化</span>
+    </div><div class="campaign-grid">`;
+    groups.critical.forEach(c => html += campaignCard(c, 'critical'));
+    html += `</div>`;
+  }
+
+  // === WARNING CARDS ===
+  if (groups.warn.length) {
+    html += `<div class="section-head">
+      <h2>🟠 建议关注</h2><span class="badge warn">${groups.warn.length}</span>
+      <span class="desc">ACOS 偏高 / CTR 偏低</span>
+    </div><div class="campaign-grid">`;
+    groups.warn.forEach(c => html += campaignCard(c, 'warn'));
+    html += `</div>`;
+  }
+
+  // === NORMAL TABLE ===
+  const normalRows = [...groups.normal, ...groups.info, ...groups.pos];
+  if (normalRows.length) {
+    html += `<div class="section-head">
+      <h2>📋 全部活动</h2><span class="badge">${normalRows.length}</span>
+      <span class="desc">点击行查看详情</span>
+    </div><div class="table-panel">
+      <div class="table-head"><h3>活动列表</h3><span class="count">${normalRows.length} 条</span></div>
+      <div style="overflow:auto; max-height:600px;"><table><thead><tr>
+        <th onclick="sortBy('name')">活动名</th>
+        <th onclick="sortBy('portfolio_name')">Portfolio</th>
+        <th onclick="sortBy('sponsored_type')">类型</th>
+        <th class="num" onclick="sortBy('spends')">花费</th>
+        <th class="num" onclick="sortBy('sales')">销售额</th>
+        <th class="num" onclick="sortBy('acos')">ACOS</th>
+        <th>建议</th>
+        <th>跳转</th>
+      </tr></thead><tbody>`;
+    normalRows.sort((a,b) => f(b.spends) - f(a.spends)).forEach(c => {
+      html += normalRow(c);
+      if (state.expanded.has(c.campaign_id)) html += detailRow(c);
+    });
+    html += `</tbody></table></div></div>`;
+  }
+
+  document.getElementById('main').innerHTML = html;
+}
+
+function campaignCard(c, sev) {
+  const d = getDiag(c.campaign_id);
+  const acos = f(c.acos);
+  const acosClass = acos >= 50 ? 'acos-bad' : acos <= 20 ? 'acos-ok' : '';
+  const lxUrl = linkConfig.buildUrl(c.campaign_id, c.sponsored_type);
+  const typeClass = `pill-${(c.sponsored_type||'').toLowerCase()}`;
+  const sevLabel = sev === 'critical' ? '🔴 Critical' : sev === 'warn' ? '🟠 Warning' : sev === 'pos' ? '🟢 机会' : '🔵 Info';
+
+  let adviceHtml = '';
+  [...d.issues, ...d.positives].slice(0, 2).forEach(a => {
+    const cls = a.level === 'critical' ? 'critical' : a.level === 'warn' ? 'warn' : a.level === 'pos' ? 'pos' : 'info';
+    adviceHtml += `<div class="advice-brief ${cls}"><b>${a.title}</b><br><small>${a.detail}</small></div>`;
+  });
+
+  return `<div class="campaign-card ${sev}">
+    <div class="head">
+      <div class="name">
+        ${c.name || '(无)'}
+        <span class="pf">[${c.portfolio_name || '未分组'}]</span>
+      </div>
+      <span class="pill ${typeClass}">${(c.sponsored_type||'').toUpperCase()}</span>
+    </div>
+    <div class="metrics">
+      <span>ACOS <b class="${acosClass}">${acos.toFixed(1)}%</b></span>
+      <span>花费 <b>$${f(c.spends).toFixed(0)}</b></span>
+      <span>销售 <b>$${f(c.sales).toFixed(0)}</b></span>
+      <span>ROAS <b>${f(c.roas).toFixed(2)}</b></span>
+    </div>
+    ${adviceHtml}
+    <div class="actions-row">
+      <button class="btn" onclick="toggleDetail('${c.campaign_id}')">📊 详情</button>
+      ${lxUrl ? `<a class="btn-link" href="${lxUrl}" target="_blank">🔗 领星后台 →</a>` : ''}
+    </div>
+  </div>`;
+}
+
+function normalRow(c) {
+  const d = getDiag(c.campaign_id);
+  const acos = f(c.acos);
+  const typeClass = `pill-${(c.sponsored_type||'').toLowerCase()}`;
+  const sev = getSeverity(c);
+  let advicePill = '<span class="pill pill-archived">—</span>';
+  if (sev === 'critical') advicePill = '<span class="pill" style="background:#fee2e2;color:#E25F5F;">🔴</span>';
+  else if (sev === 'warn') advicePill = '<span class="pill" style="background:#fef3c7;color:#b45309;">🟠</span>';
+  else if (sev === 'pos') advicePill = '<span class="pill" style="background:#d1fae5;color:#059669;">🟢</span>';
+  else if (sev === 'info') advicePill = '<span class="pill" style="background:#dbeafe;color:#2563eb;">🔵</span>';
+
+  const lxUrl = linkConfig.buildUrl(c.campaign_id, c.sponsored_type);
+
+  return `<tr onclick="toggleDetail('${c.campaign_id}')" class="${state.expanded.has(c.campaign_id)?'expanded':''} ${sev==='critical'?'critical-row':''}">
+    <td style="font-weight:500;">${c.name || '(无)'}</td>
+    <td style="color:#6b7280;">${c.portfolio_name || '未分组'}</td>
+    <td><span class="pill ${typeClass}">${(c.sponsored_type||'').toUpperCase()}</span></td>
+    <td class="num">$${f(c.spends).toFixed(0)}</td>
+    <td class="num">$${f(c.sales).toFixed(0)}</td>
+    <td class="num ${acos>=50?'warn':acos<=20?'ok':''}">${acos.toFixed(1)}%</td>
+    <td>${advicePill}</td>
+    <td>${lxUrl ? `<a href="${lxUrl}" target="_blank" onclick="event.stopPropagation()">🔗</a>` : ''}</td>
+  </tr>`;
+}
+
+function detailRow(c) {
+  const d = getDiag(c.campaign_id);
+  const groups = DATA.ad_groups.filter(g => g.campaign_id === c.campaign_id);
+  let html = `<tr class="expanded-row"><td colspan="8">
+    <div class="detail-block"><h5>⚡ 优化建议（${d.issues.length + d.positives.length} 条）</h5>`;
+  [...d.issues, ...d.positives].forEach(a => {
+    const cls = a.level === 'critical' ? 'critical' : a.level === 'warn' ? 'warn' : a.level === 'pos' ? 'pos' : 'info';
+    const lvlColor = a.level === 'critical' ? '#E25F5F' : a.level === 'warn' ? '#f59e0b' : a.level === 'pos' ? '#10b981' : '#3b82f6';
+    html += `<div class="advice-item ${cls}">
+      <b><span class="lvl" style="background:${lvlColor};">${a.level}</span>${a.title}</b>
+      <small>${a.detail}</small>
+    </div>`;
+  });
+  html += `</div>`;
+
+  if (groups.length) {
+    html += `<div class="detail-block"><h5>📦 广告组（${groups.length}）</h5>`;
+    groups.sort((a,b) => f(b.spends) - f(a.spends)).slice(0, 5).forEach(g => {
+      html += `<div style="padding:6px 0; border-bottom:1px solid #f3f4f6; font-size:13px;">
+        <b>${g.name || '(无)'}</b>
+        <span style="float:right; color:#6b7280;">ACOS ${f(g.acos).toFixed(1)}% · $${f(g.spends).toFixed(0)}</span>
+      </div>`;
+    });
+    html += `</div>`;
+  }
+  html += `</td></tr>`;
+  return html;
+}
+
+// ============ INTERACTIONS ============
+function toggleDetail(cid) {
+  if (state.expanded.has(cid)) state.expanded.delete(cid);
+  else state.expanded.add(cid);
+  render();
+}
+function sortBy(f) {
+  if (state.sortField === f) state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+  else { state.sortField = f; state.sortDir = 'desc'; }
+  render();
+}
+function exportCSV() {
+  const rows = filterCampaigns();
+  const cols = ['name','sponsored_type','portfolio_name','state','spends','sales','orders','acos','roas','cpc'];
+  let csv = cols.join(',') + '\n';
+  rows.forEach(c => csv += cols.map(k => `"${(c[k]??'').toString().replace(/"/g,'""')}"`).join(',') + '\n');
+  downloadBlob(['\uFEFF' + csv], `campaigns_${rows.length}.csv`);
+}
+
+// ============ LINK CONFIG ============
+function openConfigModal() {
+  document.getElementById('linkTemplateInput').value = localStorage.getItem('lx_link_sample') || '';
+  document.getElementById('linkModal').classList.add('open');
+  updatePreview();
+}
+function closeConfigModal() { document.getElementById('linkModal').classList.remove('open'); }
+function updatePreview() {
+  const v = document.getElementById('linkTemplateInput').value.trim();
+  const p = document.getElementById('linkPreview');
+  if (!v) { p.style.display = 'none'; return; }
+  const cfg = parseTemplate(v);
+  if (!cfg) {
+    p.style.display = 'block'; p.style.background = '#fee2e2'; p.style.color = '#E25F5F';
+    p.textContent = '❌ 没识别到 campaign_id 参数'; return;
+  }
+  p.style.display = 'block'; p.style.background = '#d1fae5'; p.style.color = '#059669';
+  p.innerHTML = `✅ 识别成功：<b>${cfg.param}</b><br>示例：<code>${cfg.build('75433863309820')}</code>`;
+}
+function parseTemplate(sample) {
+  try {
+    const u = new URL(sample);
+    const params = ['campaign_id','campaignId','campaignIdStr','campaign','campaign_no'];
+    let found = null;
+    params.forEach(p => { if (u.searchParams.has(p)) found = p; });
+    if (!found) {
+      const m = sample.match(/\/(\d{8,})/);
+      if (m) return { param: 'path', build: (cid) => sample.replace(m[1], cid) };
+      return null;
+    }
+    u.searchParams.set(found, '${cid}');
+    const tpl = u.toString();
+    return { param: found, tpl: tpl, build: (cid) => tpl.replace('${cid}', cid) };
+  } catch(e) { return null; }
+}
+function saveConfig() {
+  const v = document.getElementById('linkTemplateInput').value.trim();
+  const cfg = parseTemplate(v);
+  if (!cfg) { alert('识别失败'); return; }
+  linkConfig = cfg;
+  localStorage.setItem('lx_link_config_raw', JSON.stringify({ param: cfg.param, tpl: cfg.tpl }));
+  localStorage.setItem('lx_link_sample', v);
+  closeConfigModal();
+  render();
+  alert('✅ 跳转配置已保存');
+}
+document.getElementById('linkTemplateInput')?.addEventListener('input', updatePreview);
+
+function downloadBlob(content, name) {
+  const blob = new Blob(content, {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+</script>
+</body>
+</html>
