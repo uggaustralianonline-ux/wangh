@@ -134,7 +134,27 @@
       justify-content: flex-end;
       gap: 10px;
     }
-    .range-label { display: none; }
+    .range-label {
+      display: inline-block;
+      padding: 5px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--control-bg);
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .daily-status {
+      flex-basis: 100%;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .daily-status.ok { color: var(--chart-secondary); }
+    .daily-status.warn { color: var(--warn); }
+    .daily-status.busy { color: var(--accent); }
+    .segmented button:disabled { opacity: 0.45; cursor: not-allowed; }
     .segmented {
       display: inline-flex;
       border: 1px solid var(--line);
@@ -493,9 +513,12 @@
       </div>
       <div class="controls" aria-label="Dashboard time controls">
         <span class="range-label" id="activeRangeLabel"></span>
-        <div class="segmented" aria-label="Time preset">
-          <button data-range-preset="ALL">全部(30D)</button>
+        <div class="segmented" aria-label="时间窗口切换（7/14/30 天）">
+          <button type="button" data-range-preset="7D">7天</button>
+          <button type="button" data-range-preset="14D">14天</button>
+          <button type="button" data-range-preset="30D">30天</button>
         </div>
+        <span class="daily-status" id="dailyDataStatus" role="status" aria-live="polite"></span>
         <div class="segmented theme-switch" aria-label="Theme">
           <button data-theme-choice="light" type="button" aria-label="Light" title="Light">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -518,7 +541,7 @@
     
     <section class="kpi-grid">
     <section class="kpi-tile" id="spends">
-      <p>近30天总花费</p>
+      <p>广告花费</p>
       <strong>$17,750</strong>
       <span>1008 活动</span>
       <small>ACOS 26.79%</small>
@@ -526,7 +549,7 @@
     
 
     <section class="kpi-tile" id="sales">
-      <p>近30天总销售额</p>
+      <p>广告销售额</p>
       <strong>$66,265</strong>
       <span>ROAS 3.73</span>
       <small>来自 20 个 Portfolio</small>
@@ -688,7 +711,7 @@
     
     <section class="dashboard-note" data-span="6" id="source-note">
       <strong>数据源说明</strong>
-      <span>本看板数据来自领星 ERP MCP 的 ad_campaign_report（负责人 AI推广, uid=10890521, 店铺 B-US, profile_id=415169050384855）和 ad_portfolio_report_shop。报告窗口 2026-12-01 - 2026-12-30（取自快照 report_range，首尾含）。建议每日刷新一次数据快照，自动化写入 data/snapshots/ 后再运行 dashboard.py 重新生成。</span>
+      <span>本看板数据来自领星 ERP MCP 的 ad_campaign_report（负责人 AI推广, uid=10890521, 店铺 B-US, profile_id=415169050384855）和 ad_portfolio_report_shop。内联兜底快照报告窗口 2026-12-01 - 2026-12-30（取自快照 report_range，首尾含）。7/14/30 天切换由 fetch_daily.py 按天拉取活动级核心指标至 data/daily/（该目录已 gitignore），通过 HTTP 访问时页面端按所选窗口实时汇总；双击打开 index.html（file://）时不抓取外部 JSON，仅展示内联 30 天快照，不会白屏。注意当天分区在领星报告中可能尚未结算（花费/点击为 0），属数据时效问题，不做填数。</span>
     </section>
     </section>
     
@@ -814,6 +837,7 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
     if (preset === "MTD") start = new Date(year, month, 1);
     if (preset === "QTD") start = new Date(year, quarterStartMonth, 1);
     if (preset === "YTD") start = new Date(year, 0, 1);
+    if (preset === "14D") start = daysAgo(latest, 14);
     if (start < first || preset === "ALL") start = first;
     return { start: isoDate(start), end: isoDate(latest) };
   }
@@ -845,7 +869,8 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
     const chartFactories = config.chartFactories || {};
     const sourceMap = config.sourceMap || {};
     const tables = config.tables || {};
-    const allDates = (config.availableDates || []).slice().sort();
+    let allDates = (config.availableDates || []).slice().sort();
+    let viewDatasets = null;
     const chartState = {};
     const state = {
       preset: config.defaultRange || "30D",
@@ -853,6 +878,8 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
     };
 
     function filteredRows(key) {
+      // 外部日数据可用时，整组数据集已由 config.resolveView 按当前窗口聚合替换
+      if (viewDatasets && viewDatasets[key]) return viewDatasets[key];
       const rows = (config.datasets && config.datasets[key]) || [];
       return rows.filter((row) => withinRange(row, state));
     }
@@ -926,14 +953,21 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
     }
 
     function refresh() {
+      viewDatasets = config.resolveView ? (config.resolveView(state) || null) : null;
       setRangeLabel();
       setDateInputs();
       setActivePreset();
       updateCharts();
       updateTables();
+      if (config.onViewChange) config.onViewChange(state, viewDatasets);
     }
 
     window.setDashboardRange = function setDashboardRange(preset) {
+      if (config.isPresetEnabled && !config.isPresetEnabled(preset)) {
+        setActivePreset();
+        if (config.onPresetBlocked) config.onPresetBlocked(preset);
+        return;
+      }
       state.preset = preset;
       const next = computeRange(preset, allDates);
       state.start = next.start;
@@ -1012,6 +1046,18 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
       }, 1200);
     };
 
+    window.setAvailableDates = function setAvailableDates(dates, recomputePreset) {
+      allDates = (dates || []).slice().sort();
+      if (recomputePreset) {
+        const next = computeRange(state.preset, allDates);
+        state.start = next.start;
+        state.end = next.end;
+      }
+      refresh();
+    };
+
+    window.refreshDashboardView = refresh;
+
     (config.initialCharts || []).forEach((item) => initChart(item.id, item.type));
     refresh();
 
@@ -1033,7 +1079,214 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
 })();
 </script>
   <script>
-    const dashboardPayload = {"title":"广告运营看板 · B-US · AI推广","subtitle":"领星 ERP 数据源 · 近 30 天滚动快照","timezone":"Asia/Shanghai","generatedAt":"2026-12-30T06:59:42.924138+00:00","reportRange":"2026-12-01 - 2026-12-30","ownerName":"AI推广","ownerUid":10890521,"store":"B-US","freshness":{"latestDataDate":"2026-12-30","latestCapturedAt":"2026-12-30T13:56:00+08:00","source":"LingXing-MCP ad_campaign_report + ad_portfolio_report_shop"},"availableDates":["2026-12-30"],"defaultRange":"ALL","kpis":[{"id":"spends","label":"近30天总花费","value":"$17,750","delta":"1008 活动","detail":"ACOS 26.79%"},{"id":"sales","label":"近30天总销售额","value":"$66,265","delta":"ROAS 3.73","detail":"来自 20 个 Portfolio"},{"id":"acos","label":"ACOS","value":"26.79%","delta":"36.65%","detail":"ACOS / 直接 ACOS"},{"id":"roas","label":"ROAS","value":"3.73","delta":"19.80%","detail":"CVR 19.80%"},{"id":"orders","label":"广告订单","value":"7,800","delta":"CPC $0.45","detail":"CPA $2.28"},{"id":"clicks","label":"点击 / 曝光","value":"39,395","delta":"CTR 0.87%","detail":"曝光 4,535,614"}],"datasets":{"portfolios":[{"portfolio_id":"","portfolio_name":"(未分组)","campaign_count":837,"spends":9805.56,"sales":38787.59999999993,"orders":4920,"acos_raw":0.0,"acos":25.28014107601403,"roas":3.9556741277397656},{"portfolio_id":"279444227570469","portfolio_name":"易拉扣","campaign_count":32,"spends":2587.74,"sales":9658.170000000002,"orders":534,"acos_raw":0.0,"acos":26.793274502312542,"roas":3.73227990447263},{"portfolio_id":"45948730229899","portfolio_name":"美妆","campaign_count":9,"spends":1287.47,"sales":4896.67,"orders":728,"acos_raw":0.0,"acos":26.292766308532123,"roas":3.803327456173736},{"portfolio_id":"32477871589098","portfolio_name":"手工","campaign_count":27,"spends":1162.88,"sales":4239.03,"orders":535,"acos_raw":0.0,"acos":27.432690969396305,"roas":3.6452858420473304},{"portfolio_id":"123000915808350","portfolio_name":"圣诞 B","campaign_count":12,"spends":933.72,"sales":2862.6899999999996,"orders":294,"acos_raw":0.0,"acos":32.61687433847186,"roas":3.065897699524482},{"portfolio_id":"40398335361722","portfolio_name":"美甲系列","campaign_count":9,"spends":625.65,"sales":1344.03,"orders":175,"acos_raw":0.0,"acos":46.55030021651302,"roas":2.1482138575881082},{"portfolio_id":"192319864414073","portfolio_name":"办公笔芯燕尾夹","campaign_count":2,"spends":499.69,"sales":1937.5800000000002,"orders":327,"acos_raw":0.0,"acos":25.78938676080471,"roas":3.8775640897356363},{"portfolio_id":"175240060681968","portfolio_name":"卷发器","campaign_count":10,"spends":435.99,"sales":1151.64,"orders":116,"acos_raw":0.0,"acos":37.858184849432114,"roas":2.641436730200234},{"portfolio_id":"64180509421479","portfolio_name":"窗帘夹","campaign_count":6,"spends":285.89,"sales":1027.13,"orders":141,"acos_raw":0.0,"acos":27.83386718331662,"roas":3.5927454615411527},{"portfolio_id":"88648697528664","portfolio_name":"汽车","campaign_count":13,"spends":70.81,"sales":266.64,"orders":20,"acos_raw":0.0,"acos":26.55640564056406,"roas":3.7655698347691002},{"portfolio_id":"31085876817171","portfolio_name":"星星贴纸","campaign_count":10,"spends":23.1,"sales":59.84,"orders":8,"acos_raw":0.0,"acos":38.60294117647059,"roas":2.5904761904761906},{"portfolio_id":"135286502618053","portfolio_name":"扁蜡线","campaign_count":4,"spends":22.1,"sales":33.98,"orders":2,"acos_raw":0.0,"acos":65.03825779870513,"roas":1.5375565610859727},{"portfolio_id":"267624264511378","portfolio_name":"圆点贴","campaign_count":8,"spends":6.86,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"273298402727494","portfolio_name":"B101-SD","campaign_count":1,"spends":2.15,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"215050974766710","portfolio_name":"家居杂货","campaign_count":3,"spends":0.12,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"0","portfolio_name":"(未分组)","campaign_count":10,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"89438920760692","portfolio_name":"发夹","campaign_count":6,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"49021663691351","portfolio_name":"清仓产品","campaign_count":7,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"58804444228028","portfolio_name":"万圣节","campaign_count":1,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"199510254959800","portfolio_name":"常规产品 B","campaign_count":1,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0}],"typeMix":[{"type":"sp","spends":17455.400000000012,"sales":64965.559999999976,"orders":7653,"count":976},{"type":"hsa","spends":294.33,"sales":1299.44,"orders":147,"count":24},{"type":"sd","spends":0.0,"sales":0.0,"orders":0,"count":8}],"topCampaigns":[{"campaign_id":"75433863309820","name":"02-B68X","sponsored_type":"sp","portfolio_name":"易拉扣","spends":2437.82,"sales":8852.06,"orders":460,"acos":27.539578358031918,"roas":3.63,"state":"enabled"},{"campaign_id":"207827408490692","name":"02-B243X-KW","sponsored_type":"sp","portfolio_name":"美妆","spends":907.12,"sales":3296.35,"orders":554,"acos":27.51892244452197,"roas":3.63,"state":"enabled"},{"campaign_id":"213772328903026","name":"125-B2337","sponsored_type":"sp","portfolio_name":"美甲系列","spends":480.62,"sales":765.86,"orders":98,"acos":62.7555950173661,"roas":1.59,"state":"paused"},{"campaign_id":"404799619458906","name":"168-B2842-SP-AUTO","sponsored_type":"sp","portfolio_name":"办公笔芯燕尾夹","spends":469.9,"sales":1723.16,"orders":297,"acos":27.269667355323936,"roas":3.67,"state":"enabled"},{"campaign_id":"534928263762193","name":"DeepBI_0514_B0CT2RYCDM_ASIN","sponsored_type":"sp","portfolio_name":"(未分组)","spends":300.22,"sales":1196.04,"orders":199,"acos":25.101167185043984,"roas":3.98,"state":"enabled"},{"campaign_id":"108461117810621","name":"328-B4475guanjianc","sponsored_type":"sp","portfolio_name":"手工","spends":203.28,"sales":858.92,"orders":94,"acos":23.66693056396405,"roas":4.23,"state":"enabled"},{"campaign_id":"540644416130432","name":"125-13036-B-SP-KW","sponsored_type":"sp","portfolio_name":"圣诞 B","spends":202.56,"sales":745.95,"orders":94,"acos":27.154635029157447,"roas":3.68,"state":"paused"},{"campaign_id":"488047278616714","name":"DeepBI_0502_B09TB5PP6S_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":201.24,"sales":936.61,"orders":174,"acos":21.48599737350658,"roas":4.65,"state":"enabled"},{"campaign_id":"328518768719385","name":"01-B2595-SP-ASIN","sponsored_type":"sp","portfolio_name":"窗帘夹","spends":198.04,"sales":644.02,"orders":84,"acos":30.75059780752151,"roas":3.25,"state":"enabled"},{"campaign_id":"174049494940927","name":"B277视频","sponsored_type":"hsa","portfolio_name":"美妆","spends":197.17,"sales":1002.07,"orders":108,"acos":19.67627012084984,"roas":5.08,"state":"enabled"},{"campaign_id":"16818142996978","name":"125-B2665","sponsored_type":"sp","portfolio_name":"美妆","spends":183.18,"sales":598.25,"orders":66,"acos":30.619306310071043,"roas":3.27,"state":"enabled"},{"campaign_id":"183741005840500","name":"12-B01关键词","sponsored_type":"sp","portfolio_name":"手工","spends":181.46,"sales":898.75,"orders":129,"acos":20.19026425591099,"roas":4.95,"state":"enabled"},{"campaign_id":"29511867182293","name":"168-B2123","sponsored_type":"sp","portfolio_name":"手工","spends":177.08,"sales":449.64,"orders":47,"acos":39.38261720487502,"roas":2.54,"state":"enabled"},{"campaign_id":"140185625676695","name":"12-B737","sponsored_type":"sp","portfolio_name":"卷发器","spends":174.67,"sales":453.3,"orders":34,"acos":38.5329803662034,"roas":2.6,"state":"enabled"},{"campaign_id":"57896432533216","name":"卷发器 806","sponsored_type":"sp","portfolio_name":"卷发器","spends":174.09,"sales":480.8,"orders":58,"acos":36.20840266222962,"roas":2.76,"state":"enabled"}],"riskCampaigns":[{"campaign_id":"213772328903026","name":"125-B2337","sponsored_type":"sp","portfolio_name":"美甲系列","spends":480.62,"sales":765.86,"acos":62.7555950173661,"roas":1.59,"orders":98},{"campaign_id":"505186634880180","name":"02-B392N-SP-ASIN","sponsored_type":"sp","portfolio_name":"(未分组)","spends":145.26,"sales":259.73,"acos":55.927309128710576,"roas":1.79,"orders":44},{"campaign_id":"288824780207559","name":"DeepBI_0502_B0CT2RYCDM_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":96.37,"sales":214.32,"acos":44.96547219111609,"roas":2.22,"orders":36},{"campaign_id":"522787859632448","name":"DeepBI_0502_B094818FTT_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":92.03,"sales":168.63,"acos":54.57510526003677,"roas":1.83,"orders":18},{"campaign_id":"473453466840038","name":"02-B277X-SP-ASIN","sponsored_type":"sp","portfolio_name":"卷发器","spends":87.23,"sales":217.54,"acos":40.098372713064265,"roas":2.49,"orders":24},{"campaign_id":"243574304191156","name":"DeepBI_0502_B0CKMP6H5S_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":80.27,"sales":143.03,"acos":56.12109347689296,"roas":1.78,"orders":19},{"campaign_id":"560997004771706","name":"DeepBI_0502_B07C49CWHM_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":79.62,"sales":167.85,"acos":47.43521000893656,"roas":2.11,"orders":23},{"campaign_id":"515942537342751","name":"DeepBI_0514_B095RVR9QT_ASIN","sponsored_type":"sp","portfolio_name":"(未分组)","spends":77.35,"sales":189.05,"acos":40.91510182491404,"roas":2.44,"orders":20},{"campaign_id":"508844933375665","name":"DeepBI_0502_B095RVR9QT_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":75.89,"sales":189.03,"acos":40.147066603184676,"roas":2.49,"orders":19},{"campaign_id":"264025471581960","name":"1547-B视频","sponsored_type":"hsa","portfolio_name":"手工","spends":66.94,"sales":158.07,"acos":42.34832669070665,"roas":2.36,"orders":20},{"campaign_id":"239639296393762","name":"DeepBI_0721_B09WYL5TBS_push_pins_with_backs","sponsored_type":"sp","portfolio_name":"(未分组)","spends":47.29,"sales":95.45,"acos":49.54426401257203,"roas":2.02,"orders":14},{"campaign_id":"284844592091498","name":"DeepBI_0721_B09WYL5TBS_lapel_pin_backs","sponsored_type":"sp","portfolio_name":"(未分组)","spends":44.06,"sales":99.78,"acos":44.15714572058529,"roas":2.26,"orders":14},{"campaign_id":"224655956516308","name":"DeepBI_0721_B09WYL5TBS_pins_for_crafting","sponsored_type":"sp","portfolio_name":"(未分组)","spends":41.11,"sales":82.91,"acos":49.58388614159933,"roas":2.02,"orders":10},{"campaign_id":"452217626439274","name":"DEEP_CLOSED_BI_0721_B07C49CWHM_envelope_addressing_guide","sponsored_type":"sp","portfolio_name":"(未分组)","spends":41.07,"sales":73.5,"acos":55.87755102040817,"roas":1.79,"orders":10},{"campaign_id":"153756713867698","name":"168-B3534自动","sponsored_type":"sp","portfolio_name":"易拉扣","spends":35.58,"sales":16.94,"acos":210.03541912632818,"roas":0.48,"orders":2},{"campaign_id":"553732991823035","name":"DEEP_CLOSED_BI_0721_B0CKMP6H5S_PRESS_ON_NAILS_FOR_KIDS_10_12","sponsored_type":"sp","portfolio_name":"(未分组)","spends":31.29,"sales":51.6,"acos":60.63953488372093,"roas":1.65,"orders":8},{"campaign_id":"259680389186343","name":"DeepBI_0721_B09WYL5TBS_backs_for_pins","sponsored_type":"sp","portfolio_name":"(未分组)","spends":31.24,"sales":62.48,"acos":50.0,"roas":2.0,"orders":9},{"campaign_id":"260346354373831","name":"DeepBI_0721_B09WYL5TBS_metal_pins","sponsored_type":"sp","portfolio_name":"(未分组)","spends":29.26,"sales":46.29,"acos":63.2101965867358,"roas":1.58,"orders":7},{"campaign_id":"382233652074370","name":"DEEP_CLOSED_BI_0721_B0CKMP6H5S_KIDS_GLUE_ON_NAILS","sponsored_type":"sp","portfolio_name":"(未分组)","spends":28.38,"sales":42.65,"acos":66.54161781946073,"roas":1.5,"orders":7},{"campaign_id":"97819141541458","name":"DeepBI_0721_B09V1682TC_bulk_badge_reels","sponsored_type":"sp","portfolio_name":"(未分组)","spends":28.12,"sales":64.8,"acos":43.39506172839507,"roas":2.3,"orders":3},{"campaign_id":"127765728010792","name":"DeepBI_0721_B0CT2RYCDM_small_hair_clips_for_thin_hair","sponsored_type":"sp","portfolio_name":"(未分组)","spends":27.96,"sales":41.69,"acos":67.06644279203647,"roas":1.49,"orders":7},{"campaign_id":"136156089342736","name":"125-16930-B-SP-AUTO","sponsored_type":"sp","portfolio_name":"圣诞 B","spends":26.75,"sales":8.99,"acos":297.55283648498335,"roas":0.34,"orders":1},{"campaign_id":"410455523598539","name":"DEEP_CLOSED_BI_0721_B0CT293CXH_press_on_nails_for_kids","sponsored_type":"sp","portfolio_name":"(未分组)","spends":26.13,"sales":46.87,"acos":55.749946660977166,"roas":1.79,"orders":5},{"campaign_id":"533345942036211","name":"DEEP_CLOSED_BI_0721_B0CT293CXH_fake_nails_for_kids","sponsored_type":"sp","portfolio_name":"(未分组)","spends":24.77,"sales":28.93,"acos":85.62046318700311,"roas":1.17,"orders":3},{"campaign_id":"349507546735182","name":"DEEP_CLOSED_BI_0721_B0CKMP6H5S_GIRLS_NAILS","sponsored_type":"sp","portfolio_name":"(未分组)","spends":24.59,"sales":29.75,"acos":82.65546218487395,"roas":1.21,"orders":5},{"campaign_id":"90574136630903","name":"DEEP_CLOSED_BI_0721_B07C49CWHM_lined_stencil","sponsored_type":"sp","portfolio_name":"(未分组)","spends":24.33,"sales":42.7,"acos":56.97892271662762,"roas":1.76,"orders":6},{"campaign_id":"170934348002710","name":"DeepBI_0721_B0G1YCLZN7_s_hook_clips","sponsored_type":"sp","portfolio_name":"(未分组)","spends":22.69,"sales":44.73,"acos":50.72658171249721,"roas":1.97,"orders":7},{"campaign_id":"325974144212593","name":"02-B392N-SP--AUTO","sponsored_type":"sp","portfolio_name":"(未分组)","spends":22.36,"sales":29.94,"acos":74.68269873079491,"roas":1.34,"orders":6},{"campaign_id":"545099959818786","name":"02-B486-SP-ASIN","sponsored_type":"sp","portfolio_name":"扁蜡线","spends":22.1,"sales":33.98,"acos":65.03825779870513,"roas":1.54,"orders":2},{"campaign_id":"366426503099470","name":"DEEP_CLOSED_BI_0721_B0CT293CXH_press_on_nails_for_kids_10_12","sponsored_type":"sp","portfolio_name":"(未分组)","spends":20.91,"sales":14.9,"acos":140.33557046979865,"roas":0.71,"orders":2}]},"sourceSnippets":{"portfolioAcos":"portfolio_rows = aggregate campaigns by portfolio_name\nfor each portfolio: sum spends, sales, orders; ACOS = spends/sales*100\nsort by spends desc, filter portfolios with spends > 0","campaignTopSpends":"filter rows where campaign_id is present\nsort by spends desc, take top 15\nrows include portfolio_name, sponsored_type, ACOS, ROAS","typeMix":"group campaigns by sponsored_type\nsum spends per type, calculate ACOS per type\ntypes: sp (商品推广), sb/hsa (品牌/标题), sd (展示)","portfolioTable":"same aggregation as portfolioAcos\nrows = portfolio_name, campaign_count, spends, sales, orders, ACOS, ROAS\nsorted by spends desc, all rows (no limit)","riskCampaignTable":"filter campaigns with spends >= $5 AND ACOS >= 40%\nsort by spends desc, cap at 30 rows\nhighlight high ACOS (>=60%)"}};
+    const dashboardPayload = {"title":"广告运营看板 · B-US · AI推广","subtitle":"领星 ERP 数据源 · 近 30 天滚动快照","timezone":"Asia/Shanghai","generatedAt":"2026-12-30T09:00:29.941321+00:00","reportRange":"2026-12-01 - 2026-12-30","ownerName":"AI推广","ownerUid":10890521,"store":"B-US","freshness":{"latestDataDate":"2026-12-30","latestCapturedAt":"2026-12-30T13:56:00+08:00","source":"LingXing-MCP ad_campaign_report + ad_portfolio_report_shop"},"availableDates":["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09","2026-12-10","2026-12-11","2026-12-12","2026-12-13","2026-12-14","2026-12-15","2026-12-16","2026-12-17","2026-12-18","2026-12-19","2026-12-20","2026-12-21","2026-12-22","2026-12-23","2026-12-24","2026-12-25","2026-12-26","2026-12-27","2026-12-28","2026-12-29","2026-12-30"],"defaultRange":"30D","kpis":[{"id":"spends","label":"广告花费","value":"$17,750","delta":"1008 活动","detail":"ACOS 26.79%"},{"id":"sales","label":"广告销售额","value":"$66,265","delta":"ROAS 3.73","detail":"来自 20 个 Portfolio"},{"id":"acos","label":"ACOS","value":"26.79%","delta":"36.65%","detail":"ACOS / 直接 ACOS"},{"id":"roas","label":"ROAS","value":"3.73","delta":"19.80%","detail":"CVR 19.80%"},{"id":"orders","label":"广告订单","value":"7,800","delta":"CPC $0.45","detail":"CPA $2.28"},{"id":"clicks","label":"点击 / 曝光","value":"39,395","delta":"CTR 0.87%","detail":"曝光 4,535,614"}],"datasets":{"portfolios":[{"portfolio_id":"","portfolio_name":"(未分组)","campaign_count":837,"spends":9805.56,"sales":38787.59999999993,"orders":4920,"acos_raw":0.0,"acos":25.28014107601403,"roas":3.9556741277397656},{"portfolio_id":"279444227570469","portfolio_name":"易拉扣","campaign_count":32,"spends":2587.74,"sales":9658.170000000002,"orders":534,"acos_raw":0.0,"acos":26.793274502312542,"roas":3.73227990447263},{"portfolio_id":"45948730229899","portfolio_name":"美妆","campaign_count":9,"spends":1287.47,"sales":4896.67,"orders":728,"acos_raw":0.0,"acos":26.292766308532123,"roas":3.803327456173736},{"portfolio_id":"32477871589098","portfolio_name":"手工","campaign_count":27,"spends":1162.88,"sales":4239.03,"orders":535,"acos_raw":0.0,"acos":27.432690969396305,"roas":3.6452858420473304},{"portfolio_id":"123000915808350","portfolio_name":"圣诞 B","campaign_count":12,"spends":933.72,"sales":2862.6899999999996,"orders":294,"acos_raw":0.0,"acos":32.61687433847186,"roas":3.065897699524482},{"portfolio_id":"40398335361722","portfolio_name":"美甲系列","campaign_count":9,"spends":625.65,"sales":1344.03,"orders":175,"acos_raw":0.0,"acos":46.55030021651302,"roas":2.1482138575881082},{"portfolio_id":"192319864414073","portfolio_name":"办公笔芯燕尾夹","campaign_count":2,"spends":499.69,"sales":1937.5800000000002,"orders":327,"acos_raw":0.0,"acos":25.78938676080471,"roas":3.8775640897356363},{"portfolio_id":"175240060681968","portfolio_name":"卷发器","campaign_count":10,"spends":435.99,"sales":1151.64,"orders":116,"acos_raw":0.0,"acos":37.858184849432114,"roas":2.641436730200234},{"portfolio_id":"64180509421479","portfolio_name":"窗帘夹","campaign_count":6,"spends":285.89,"sales":1027.13,"orders":141,"acos_raw":0.0,"acos":27.83386718331662,"roas":3.5927454615411527},{"portfolio_id":"88648697528664","portfolio_name":"汽车","campaign_count":13,"spends":70.81,"sales":266.64,"orders":20,"acos_raw":0.0,"acos":26.55640564056406,"roas":3.7655698347691002},{"portfolio_id":"31085876817171","portfolio_name":"星星贴纸","campaign_count":10,"spends":23.1,"sales":59.84,"orders":8,"acos_raw":0.0,"acos":38.60294117647059,"roas":2.5904761904761906},{"portfolio_id":"135286502618053","portfolio_name":"扁蜡线","campaign_count":4,"spends":22.1,"sales":33.98,"orders":2,"acos_raw":0.0,"acos":65.03825779870513,"roas":1.5375565610859727},{"portfolio_id":"267624264511378","portfolio_name":"圆点贴","campaign_count":8,"spends":6.86,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"273298402727494","portfolio_name":"B101-SD","campaign_count":1,"spends":2.15,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"215050974766710","portfolio_name":"家居杂货","campaign_count":3,"spends":0.12,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"0","portfolio_name":"(未分组)","campaign_count":10,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"89438920760692","portfolio_name":"发夹","campaign_count":6,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"49021663691351","portfolio_name":"清仓产品","campaign_count":7,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"58804444228028","portfolio_name":"万圣节","campaign_count":1,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0},{"portfolio_id":"199510254959800","portfolio_name":"常规产品 B","campaign_count":1,"spends":0.0,"sales":0.0,"orders":0,"acos_raw":0.0,"acos":0.0,"roas":0.0}],"typeMix":[{"type":"sp","spends":17455.400000000012,"sales":64965.559999999976,"orders":7653,"count":976},{"type":"hsa","spends":294.33,"sales":1299.44,"orders":147,"count":24},{"type":"sd","spends":0.0,"sales":0.0,"orders":0,"count":8}],"topCampaigns":[{"campaign_id":"75433863309820","name":"02-B68X","sponsored_type":"sp","portfolio_name":"易拉扣","spends":2437.82,"sales":8852.06,"orders":460,"acos":27.539578358031918,"roas":3.63,"state":"enabled"},{"campaign_id":"207827408490692","name":"02-B243X-KW","sponsored_type":"sp","portfolio_name":"美妆","spends":907.12,"sales":3296.35,"orders":554,"acos":27.51892244452197,"roas":3.63,"state":"enabled"},{"campaign_id":"213772328903026","name":"125-B2337","sponsored_type":"sp","portfolio_name":"美甲系列","spends":480.62,"sales":765.86,"orders":98,"acos":62.7555950173661,"roas":1.59,"state":"paused"},{"campaign_id":"404799619458906","name":"168-B2842-SP-AUTO","sponsored_type":"sp","portfolio_name":"办公笔芯燕尾夹","spends":469.9,"sales":1723.16,"orders":297,"acos":27.269667355323936,"roas":3.67,"state":"enabled"},{"campaign_id":"534928263762193","name":"DeepBI_0514_B0CT2RYCDM_ASIN","sponsored_type":"sp","portfolio_name":"(未分组)","spends":300.22,"sales":1196.04,"orders":199,"acos":25.101167185043984,"roas":3.98,"state":"enabled"},{"campaign_id":"108461117810621","name":"328-B4475guanjianc","sponsored_type":"sp","portfolio_name":"手工","spends":203.28,"sales":858.92,"orders":94,"acos":23.66693056396405,"roas":4.23,"state":"enabled"},{"campaign_id":"540644416130432","name":"125-13036-B-SP-KW","sponsored_type":"sp","portfolio_name":"圣诞 B","spends":202.56,"sales":745.95,"orders":94,"acos":27.154635029157447,"roas":3.68,"state":"paused"},{"campaign_id":"488047278616714","name":"DeepBI_0502_B09TB5PP6S_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":201.24,"sales":936.61,"orders":174,"acos":21.48599737350658,"roas":4.65,"state":"enabled"},{"campaign_id":"328518768719385","name":"01-B2595-SP-ASIN","sponsored_type":"sp","portfolio_name":"窗帘夹","spends":198.04,"sales":644.02,"orders":84,"acos":30.75059780752151,"roas":3.25,"state":"enabled"},{"campaign_id":"174049494940927","name":"B277视频","sponsored_type":"hsa","portfolio_name":"美妆","spends":197.17,"sales":1002.07,"orders":108,"acos":19.67627012084984,"roas":5.08,"state":"enabled"},{"campaign_id":"16818142996978","name":"125-B2665","sponsored_type":"sp","portfolio_name":"美妆","spends":183.18,"sales":598.25,"orders":66,"acos":30.619306310071043,"roas":3.27,"state":"enabled"},{"campaign_id":"183741005840500","name":"12-B01关键词","sponsored_type":"sp","portfolio_name":"手工","spends":181.46,"sales":898.75,"orders":129,"acos":20.19026425591099,"roas":4.95,"state":"enabled"},{"campaign_id":"29511867182293","name":"168-B2123","sponsored_type":"sp","portfolio_name":"手工","spends":177.08,"sales":449.64,"orders":47,"acos":39.38261720487502,"roas":2.54,"state":"enabled"},{"campaign_id":"140185625676695","name":"12-B737","sponsored_type":"sp","portfolio_name":"卷发器","spends":174.67,"sales":453.3,"orders":34,"acos":38.5329803662034,"roas":2.6,"state":"enabled"},{"campaign_id":"57896432533216","name":"卷发器 806","sponsored_type":"sp","portfolio_name":"卷发器","spends":174.09,"sales":480.8,"orders":58,"acos":36.20840266222962,"roas":2.76,"state":"enabled"}],"riskCampaigns":[{"campaign_id":"213772328903026","name":"125-B2337","sponsored_type":"sp","portfolio_name":"美甲系列","spends":480.62,"sales":765.86,"acos":62.7555950173661,"roas":1.59,"orders":98},{"campaign_id":"505186634880180","name":"02-B392N-SP-ASIN","sponsored_type":"sp","portfolio_name":"(未分组)","spends":145.26,"sales":259.73,"acos":55.927309128710576,"roas":1.79,"orders":44},{"campaign_id":"288824780207559","name":"DeepBI_0502_B0CT2RYCDM_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":96.37,"sales":214.32,"acos":44.96547219111609,"roas":2.22,"orders":36},{"campaign_id":"522787859632448","name":"DeepBI_0502_B094818FTT_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":92.03,"sales":168.63,"acos":54.57510526003677,"roas":1.83,"orders":18},{"campaign_id":"473453466840038","name":"02-B277X-SP-ASIN","sponsored_type":"sp","portfolio_name":"卷发器","spends":87.23,"sales":217.54,"acos":40.098372713064265,"roas":2.49,"orders":24},{"campaign_id":"243574304191156","name":"DeepBI_0502_B0CKMP6H5S_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":80.27,"sales":143.03,"acos":56.12109347689296,"roas":1.78,"orders":19},{"campaign_id":"560997004771706","name":"DeepBI_0502_B07C49CWHM_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":79.62,"sales":167.85,"acos":47.43521000893656,"roas":2.11,"orders":23},{"campaign_id":"515942537342751","name":"DeepBI_0514_B095RVR9QT_ASIN","sponsored_type":"sp","portfolio_name":"(未分组)","spends":77.35,"sales":189.05,"acos":40.91510182491404,"roas":2.44,"orders":20},{"campaign_id":"508844933375665","name":"DeepBI_0502_B095RVR9QT_MANUAL","sponsored_type":"sp","portfolio_name":"(未分组)","spends":75.89,"sales":189.03,"acos":40.147066603184676,"roas":2.49,"orders":19},{"campaign_id":"264025471581960","name":"1547-B视频","sponsored_type":"hsa","portfolio_name":"手工","spends":66.94,"sales":158.07,"acos":42.34832669070665,"roas":2.36,"orders":20},{"campaign_id":"239639296393762","name":"DeepBI_0721_B09WYL5TBS_push_pins_with_backs","sponsored_type":"sp","portfolio_name":"(未分组)","spends":47.29,"sales":95.45,"acos":49.54426401257203,"roas":2.02,"orders":14},{"campaign_id":"284844592091498","name":"DeepBI_0721_B09WYL5TBS_lapel_pin_backs","sponsored_type":"sp","portfolio_name":"(未分组)","spends":44.06,"sales":99.78,"acos":44.15714572058529,"roas":2.26,"orders":14},{"campaign_id":"224655956516308","name":"DeepBI_0721_B09WYL5TBS_pins_for_crafting","sponsored_type":"sp","portfolio_name":"(未分组)","spends":41.11,"sales":82.91,"acos":49.58388614159933,"roas":2.02,"orders":10},{"campaign_id":"452217626439274","name":"DEEP_CLOSED_BI_0721_B07C49CWHM_envelope_addressing_guide","sponsored_type":"sp","portfolio_name":"(未分组)","spends":41.07,"sales":73.5,"acos":55.87755102040817,"roas":1.79,"orders":10},{"campaign_id":"153756713867698","name":"168-B3534自动","sponsored_type":"sp","portfolio_name":"易拉扣","spends":35.58,"sales":16.94,"acos":210.03541912632818,"roas":0.48,"orders":2},{"campaign_id":"553732991823035","name":"DEEP_CLOSED_BI_0721_B0CKMP6H5S_PRESS_ON_NAILS_FOR_KIDS_10_12","sponsored_type":"sp","portfolio_name":"(未分组)","spends":31.29,"sales":51.6,"acos":60.63953488372093,"roas":1.65,"orders":8},{"campaign_id":"259680389186343","name":"DeepBI_0721_B09WYL5TBS_backs_for_pins","sponsored_type":"sp","portfolio_name":"(未分组)","spends":31.24,"sales":62.48,"acos":50.0,"roas":2.0,"orders":9},{"campaign_id":"260346354373831","name":"DeepBI_0721_B09WYL5TBS_metal_pins","sponsored_type":"sp","portfolio_name":"(未分组)","spends":29.26,"sales":46.29,"acos":63.2101965867358,"roas":1.58,"orders":7},{"campaign_id":"382233652074370","name":"DEEP_CLOSED_BI_0721_B0CKMP6H5S_KIDS_GLUE_ON_NAILS","sponsored_type":"sp","portfolio_name":"(未分组)","spends":28.38,"sales":42.65,"acos":66.54161781946073,"roas":1.5,"orders":7},{"campaign_id":"97819141541458","name":"DeepBI_0721_B09V1682TC_bulk_badge_reels","sponsored_type":"sp","portfolio_name":"(未分组)","spends":28.12,"sales":64.8,"acos":43.39506172839507,"roas":2.3,"orders":3},{"campaign_id":"127765728010792","name":"DeepBI_0721_B0CT2RYCDM_small_hair_clips_for_thin_hair","sponsored_type":"sp","portfolio_name":"(未分组)","spends":27.96,"sales":41.69,"acos":67.06644279203647,"roas":1.49,"orders":7},{"campaign_id":"136156089342736","name":"125-16930-B-SP-AUTO","sponsored_type":"sp","portfolio_name":"圣诞 B","spends":26.75,"sales":8.99,"acos":297.55283648498335,"roas":0.34,"orders":1},{"campaign_id":"410455523598539","name":"DEEP_CLOSED_BI_0721_B0CT293CXH_press_on_nails_for_kids","sponsored_type":"sp","portfolio_name":"(未分组)","spends":26.13,"sales":46.87,"acos":55.749946660977166,"roas":1.79,"orders":5},{"campaign_id":"533345942036211","name":"DEEP_CLOSED_BI_0721_B0CT293CXH_fake_nails_for_kids","sponsored_type":"sp","portfolio_name":"(未分组)","spends":24.77,"sales":28.93,"acos":85.62046318700311,"roas":1.17,"orders":3},{"campaign_id":"349507546735182","name":"DEEP_CLOSED_BI_0721_B0CKMP6H5S_GIRLS_NAILS","sponsored_type":"sp","portfolio_name":"(未分组)","spends":24.59,"sales":29.75,"acos":82.65546218487395,"roas":1.21,"orders":5},{"campaign_id":"90574136630903","name":"DEEP_CLOSED_BI_0721_B07C49CWHM_lined_stencil","sponsored_type":"sp","portfolio_name":"(未分组)","spends":24.33,"sales":42.7,"acos":56.97892271662762,"roas":1.76,"orders":6},{"campaign_id":"170934348002710","name":"DeepBI_0721_B0G1YCLZN7_s_hook_clips","sponsored_type":"sp","portfolio_name":"(未分组)","spends":22.69,"sales":44.73,"acos":50.72658171249721,"roas":1.97,"orders":7},{"campaign_id":"325974144212593","name":"02-B392N-SP--AUTO","sponsored_type":"sp","portfolio_name":"(未分组)","spends":22.36,"sales":29.94,"acos":74.68269873079491,"roas":1.34,"orders":6},{"campaign_id":"545099959818786","name":"02-B486-SP-ASIN","sponsored_type":"sp","portfolio_name":"扁蜡线","spends":22.1,"sales":33.98,"acos":65.03825779870513,"roas":1.54,"orders":2},{"campaign_id":"366426503099470","name":"DEEP_CLOSED_BI_0721_B0CT293CXH_press_on_nails_for_kids_10_12","sponsored_type":"sp","portfolio_name":"(未分组)","spends":20.91,"sales":14.9,"acos":140.33557046979865,"roas":0.71,"orders":2}]},"sourceSnippets":{"portfolioAcos":"portfolio_rows = aggregate campaigns by portfolio_name\nfor each portfolio: sum spends, sales, orders; ACOS = spends/sales*100\nsort by spends desc, filter portfolios with spends > 0","campaignTopSpends":"filter rows where campaign_id is present\nsort by spends desc, take top 15\nrows include portfolio_name, sponsored_type, ACOS, ROAS","typeMix":"group campaigns by sponsored_type\nsum spends per type, calculate ACOS per type\ntypes: sp (商品推广), sb/hsa (品牌/标题), sd (展示)","portfolioTable":"same aggregation as portfolioAcos\nrows = portfolio_name, campaign_count, spends, sales, orders, ACOS, ROAS\nsorted by spends desc, all rows (no limit)","riskCampaignTable":"filter campaigns with spends >= $5 AND ACOS >= 40%\nsort by spends desc, cap at 30 rows\nhighlight high ACOS (>=60%)"}};
+    
+    const dailyView = { mode: "inline", docs: [], index: null, loadMs: 0, bytes: 0, cache: {} };
+
+    function dailyNum(value) {
+      const n = parseFloat(String(value == null ? 0 : value).replace(/,/g, ""));
+      return Number.isFinite(n) ? n : 0;
+    }
+    function dailyMoney0(v) { return "$" + Math.round(v).toLocaleString("en-US"); }
+    function dailyInt(v) { return Math.round(v).toLocaleString("en-US"); }
+    function dailyPct2(v) { return (Math.round(v * 100) / 100).toFixed(2) + "%"; }
+    function dailyRatio2(v) { return (Math.round(v * 100) / 100).toFixed(2); }
+    function dailyMoney2(v) { return "$" + (Math.round(v * 100) / 100).toFixed(2); }
+
+    function aggregateDailyWindow(start, end) {
+      const cacheKey = start + "|" + end;
+      if (dailyView.cache[cacheKey]) return dailyView.cache[cacheKey];
+
+      const docs = dailyView.docs.filter((d) => d.date >= start && d.date <= end);
+      const totals = { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, ad_units: 0 };
+      const campMap = new Map();
+      let rowCount = 0;
+
+      docs.forEach((doc) => {
+        (doc.rows || []).forEach((r) => {
+          rowCount += 1;
+          const m = {
+            spends: dailyNum(r.spends), sales: dailyNum(r.sales), orders: dailyNum(r.orders),
+            clicks: dailyNum(r.clicks), impressions: dailyNum(r.impressions), ad_units: dailyNum(r.ad_units)
+          };
+          Object.keys(totals).forEach((k) => { totals[k] += m[k]; });
+
+          const cid = r.campaign_id || "";
+          let c = campMap.get(cid);
+          if (!c) {
+            c = {
+              campaign_id: cid, name: r.name || "",
+              sponsored_type: (r.sponsored_type || "other").toLowerCase(),
+              portfolio_id: r.portfolio_id || "", portfolio_name: r.portfolio_name || "(未分组)",
+              state: r.state || "",
+              spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, ad_units: 0
+            };
+            campMap.set(cid, c);
+          } else {
+            // 活动名/Portfolio/类型/状态在窗口内可能变更，取窗口内最新一天（docs 按日期升序）
+            if (r.name) c.name = r.name;
+            if (r.portfolio_name) c.portfolio_name = r.portfolio_name;
+            if (r.portfolio_id) c.portfolio_id = r.portfolio_id;
+            if (r.sponsored_type) c.sponsored_type = String(r.sponsored_type).toLowerCase();
+            if (r.state) c.state = r.state;
+          }
+          Object.keys(totals).forEach((k) => { c[k] += m[k]; });
+        });
+      });
+
+      const portfolios = new Map();
+      const typeMix = new Map();
+      campMap.forEach((c) => {
+        c.acos = c.sales > 0 ? (c.spends / c.sales) * 100 : 0;
+        c.roas = c.spends > 0 ? c.sales / c.spends : 0;
+
+        const pfKey = c.portfolio_id || c.portfolio_name;
+        let p = portfolios.get(pfKey);
+        if (!p) {
+          p = { portfolio_id: c.portfolio_id, portfolio_name: c.portfolio_name,
+                campaign_count: 0, spends: 0, sales: 0, orders: 0 };
+          portfolios.set(pfKey, p);
+        }
+        p.campaign_count += 1;
+        p.spends += c.spends; p.sales += c.sales; p.orders += c.orders;
+
+        const tKey = c.sponsored_type || "other";
+        let t = typeMix.get(tKey);
+        if (!t) {
+          t = { type: tKey, spends: 0, sales: 0, orders: 0, count: 0 };
+          typeMix.set(tKey, t);
+        }
+        t.spends += c.spends; t.sales += c.sales; t.orders += c.orders; t.count += 1;
+      });
+
+      const pfRows = Array.from(portfolios.values()).map((p) => ({
+        ...p,
+        acos: p.sales > 0 ? (p.spends / p.sales) * 100 : 0,
+        roas: p.spends > 0 ? p.sales / p.spends : 0
+      })).sort((a, b) => b.spends - a.spends);
+
+      const typeRows = Array.from(typeMix.values()).sort((a, b) => b.spends - a.spends);
+      const campRows = Array.from(campMap.values());
+      const topRows = campRows.slice().sort((a, b) => b.spends - a.spends).slice(0, 15);
+      const riskRows = campRows
+        .filter((c) => c.spends >= 5 && c.acos >= 40)
+        .sort((a, b) => b.spends - a.spends)
+        .slice(0, 30);
+
+      const spends = totals.spends, sales = totals.sales, clicks = totals.clicks;
+      const impressions = totals.impressions, orders = totals.orders;
+      const agg = {
+        start, end,
+        kpi: {
+          spends, sales, orders, clicks, impressions, ad_units: totals.ad_units,
+          acos: sales > 0 ? (spends / sales) * 100 : 0,
+          roas: spends > 0 ? sales / spends : 0,
+          ctr: impressions > 0 ? (clicks / impressions) * 100 : 0,
+          cpc: clicks > 0 ? spends / clicks : 0,
+          cvr: clicks > 0 ? (orders / clicks) * 100 : 0,
+          cpa: orders > 0 ? spends / orders : 0
+        },
+        datasets: { portfolios: pfRows, typeMix: typeRows, topCampaigns: topRows, riskCampaigns: riskRows },
+        meta: { days: docs.length, rowCount, campaignCount: campMap.size, portfolioCount: pfRows.length }
+      };
+      dailyView.cache[cacheKey] = agg;
+      return agg;
+    }
+
+    function setKpiTile(id, value, delta, detail) {
+      const tile = document.getElementById(id);
+      if (!tile) return;
+      const strong = tile.querySelector("strong");
+      const span = tile.querySelector("span");
+      const small = tile.querySelector("small");
+      if (strong) strong.textContent = value;
+      if (span) span.textContent = delta;
+      if (small) small.textContent = detail;
+    }
+
+    function renderDailyKpis(agg) {
+      const k = agg.kpi;
+      const m = agg.meta;
+      setKpiTile("spends", dailyMoney0(k.spends), dailyInt(m.campaignCount) + " 活动", "ACOS " + dailyPct2(k.acos));
+      setKpiTile("sales", dailyMoney0(k.sales), "ROAS " + dailyRatio2(k.roas), dailyInt(m.portfolioCount) + " 个 Portfolio");
+      setKpiTile("acos", dailyPct2(k.acos), "ROAS " + dailyRatio2(k.roas), "花费 " + dailyMoney0(k.spends) + " ÷ 销售额 " + dailyMoney0(k.sales));
+      setKpiTile("roas", dailyRatio2(k.roas), "ACOS " + dailyPct2(k.acos), "CVR " + dailyPct2(k.cvr));
+      setKpiTile("orders", dailyInt(k.orders), "CPC " + dailyMoney2(k.cpc), "CPA " + dailyMoney2(k.cpa));
+      setKpiTile("clicks", dailyInt(k.clicks), "CTR " + dailyPct2(k.ctr), "曝光 " + dailyInt(k.impressions));
+    }
+
+    function setDailyStatus(kind, text) {
+      const el = document.getElementById("dailyDataStatus");
+      if (!el) return;
+      el.textContent = text || "";
+      el.className = "daily-status" + (kind ? " " + kind : "");
+    }
+
+    async function loadDailyData() {
+      if (location.protocol === "file:") {
+        dailyView.mode = "inline";
+        setDailyStatus("warn", "本地文件（file://）模式：仅显示内联 30 天快照；7/14 天真实切换请在 ad-dashboard 目录运行 python -m http.server 后用 http://127.0.0.1:8080 访问。");
+        return;
+      }
+      dailyView.mode = "busy";
+      setDailyStatus("busy", "正在加载 data/daily 日数据（index.json + 逐日文件）…");
+      const t0 = performance.now();
+      try {
+        const idxResp = await fetch("data/daily/index.json", { cache: "no-store" });
+        if (!idxResp.ok) throw new Error("index.json HTTP " + idxResp.status);
+        const index = await idxResp.json();
+        const dates = index.dates || [];
+        const docs = await Promise.all(dates.map(async (d) => {
+          const resp = await fetch("data/daily/" + d + ".json", { cache: "no-store" });
+          if (!resp.ok) throw new Error(d + ".json HTTP " + resp.status);
+          const text = await resp.text();
+          dailyView.bytes += text.length;
+          return JSON.parse(text);
+        }));
+        docs.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        dailyView.docs = docs;
+        dailyView.index = index;
+        dailyView.mode = "daily";
+        dailyView.loadMs = performance.now() - t0;
+        dailyView.cache = {};
+        if (window.setAvailableDates) window.setAvailableDates(dates, true);
+        const rowCount = docs.reduce((s, d) => s + (d.rows || []).length, 0);
+        setDailyStatus("ok", "日数据已就绪：" + dates.length + " 天 / " + dailyInt(rowCount) + " 活动日 / 约 "
+          + (dailyView.bytes / 1048576).toFixed(1) + " MB / 加载解析 " + (dailyView.loadMs / 1000).toFixed(2)
+          + " 秒（日文件为领星 T+1 口径，当天未结算日可能为 0）");
+      } catch (err) {
+        dailyView.mode = "inline";
+        setDailyStatus("warn", "日数据加载失败（" + (err && err.message ? err.message : String(err))
+          + "），已回退到内联 30 天快照；7/14 天切换暂不可用。");
+      }
+    }
+
+    function dailyResolveView(state) {
+      if (dailyView.mode !== "daily" || !state.start || !state.end) return null;
+      return aggregateDailyWindow(state.start, state.end).datasets;
+    }
+    function dailyOnViewChange(state) {
+      if (dailyView.mode !== "daily" || !state.start || !state.end) return;
+      const agg = dailyView.cache[state.start + "|" + state.end];
+      if (agg) renderDailyKpis(agg);
+    }
+    function dailyIsPresetEnabled(preset) {
+      if (preset === "30D") return true; // 内联 30 天兜底在任何模式下可用
+      return dailyView.mode === "daily";
+    }
+    function dailyPresetBlocked(preset) {
+      if (location.protocol === "file:") {
+        setDailyStatus("warn", "双击打开的文件模式只含内联 30 天快照，不能切换到 " + preset
+          + "；请运行 python -m http.server 后通过 http://127.0.0.1:8080 访问。");
+      } else if (dailyView.mode === "busy") {
+        setDailyStatus("busy", "日数据仍在加载，请稍候再切换 " + preset + " …");
+      } else {
+        setDailyStatus("warn", "日数据不可用，" + preset + " 真实切换未启用；当前显示内联 30 天快照。");
+      }
+    }
+
+    window.addEventListener("load", loadDailyData);
+
     function cssToken(name) {
       return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     }
@@ -1168,8 +1421,12 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
       chartFactories,
       sourceMap,
       tables: {"portfolioTable":{"dataset":"portfolios","sortField":"spends","sortDirection":"desc","limit":50,"columns":[{"field":"portfolio_name"},{"field":"campaign_count","numeric":true},{"field":"spends","numeric":true,"format":"money"},{"field":"sales","numeric":true,"format":"money"},{"field":"orders","numeric":true},{"field":"acos","numeric":true,"format":"pct"},{"field":"roas","numeric":true,"format":"roas"}]},"riskCampaignTable":{"dataset":"riskCampaigns","sortField":"spends","sortDirection":"desc","limit":30,"columns":[{"field":"name","long_text":true},{"field":"sponsored_type"},{"field":"portfolio_name"},{"field":"spends","numeric":true,"format":"money"},{"field":"sales","numeric":true,"format":"money"},{"field":"acos","numeric":true,"format":"pct","warn":true},{"field":"roas","numeric":true,"format":"roas"},{"field":"orders","numeric":true}]}},
-      fullScript: "Analysis logic\n- read_sources() loads all JSON snapshots from data/snapshots/, uses newest one.\n- Portfolio rows: aggregate campaigns by portfolio_name, sum spends/sales/orders, compute ACOS = spends/sales*100.\n- Type mix: group campaigns by sponsored_type, sum spends.\n- Top campaigns: filter rows with campaign_id, sort by spends desc, take top 15.\n- Risk campaigns: spends >= $5 AND ACOS >= 40%, sorted by spends desc.\n- Dashboard runtime applies client-side filters; currently one 30D snapshot per run.",
-      modalSubtitlePrefix: "Dashboard panel transform for "
+      fullScript: "Analysis logic\n- read_sources() loads all JSON snapshots from data/snapshots/, uses newest one as inline fallback payload.\n- fetch_daily.py pulls per-day campaign core metrics into data/daily/YYYY-MM-DD.json (incremental,\n  pagination-complete, summary-vs-rows reconciled) and builds data/daily/index.json with 7/14/30 sums.\n- Over HTTP the page fetches index.json + daily files and aggregates in the browser for 7D/14D/30D;\n  over file:// it keeps the inline 30D snapshot as the only available view (no white screen).\n- Window aggregation: sum campaign-day rows by campaign_id, then group by portfolio / sponsored_type;\n  ACOS = spends/sales*100, ROAS = sales/spends; top campaigns by spends top 15;\n  risk campaigns: spends >= $5 AND ACOS >= 40%, capped at 30.\n- Snapshot vs daily sums can differ because LingXing restates recent days (T+0 partition unsettled).\n  Never force the numbers to match; disclose the data version and diffs.",
+      modalSubtitlePrefix: "Dashboard panel transform for ",
+      resolveView: dailyResolveView,
+      onViewChange: dailyOnViewChange,
+      isPresetEnabled: dailyIsPresetEnabled,
+      onPresetBlocked: dailyPresetBlocked
     });
     </script>
 </body>

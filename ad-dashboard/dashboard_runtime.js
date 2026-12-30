@@ -32,6 +32,7 @@
     if (preset === "MTD") start = new Date(year, month, 1);
     if (preset === "QTD") start = new Date(year, quarterStartMonth, 1);
     if (preset === "YTD") start = new Date(year, 0, 1);
+    if (preset === "14D") start = daysAgo(latest, 14);
     if (start < first || preset === "ALL") start = first;
     return { start: isoDate(start), end: isoDate(latest) };
   }
@@ -63,7 +64,8 @@
     const chartFactories = config.chartFactories || {};
     const sourceMap = config.sourceMap || {};
     const tables = config.tables || {};
-    const allDates = (config.availableDates || []).slice().sort();
+    let allDates = (config.availableDates || []).slice().sort();
+    let viewDatasets = null;
     const chartState = {};
     const state = {
       preset: config.defaultRange || "30D",
@@ -71,6 +73,8 @@
     };
 
     function filteredRows(key) {
+      // 外部日数据可用时，整组数据集已由 config.resolveView 按当前窗口聚合替换
+      if (viewDatasets && viewDatasets[key]) return viewDatasets[key];
       const rows = (config.datasets && config.datasets[key]) || [];
       return rows.filter((row) => withinRange(row, state));
     }
@@ -144,14 +148,21 @@
     }
 
     function refresh() {
+      viewDatasets = config.resolveView ? (config.resolveView(state) || null) : null;
       setRangeLabel();
       setDateInputs();
       setActivePreset();
       updateCharts();
       updateTables();
+      if (config.onViewChange) config.onViewChange(state, viewDatasets);
     }
 
     window.setDashboardRange = function setDashboardRange(preset) {
+      if (config.isPresetEnabled && !config.isPresetEnabled(preset)) {
+        setActivePreset();
+        if (config.onPresetBlocked) config.onPresetBlocked(preset);
+        return;
+      }
       state.preset = preset;
       const next = computeRange(preset, allDates);
       state.start = next.start;
@@ -229,6 +240,18 @@
         button.removeAttribute("title");
       }, 1200);
     };
+
+    window.setAvailableDates = function setAvailableDates(dates, recomputePreset) {
+      allDates = (dates || []).slice().sort();
+      if (recomputePreset) {
+        const next = computeRange(state.preset, allDates);
+        state.start = next.start;
+        state.end = next.end;
+      }
+      refresh();
+    };
+
+    window.refreshDashboardView = refresh;
 
     (config.initialCharts || []).forEach((item) => initChart(item.id, item.type));
     refresh();

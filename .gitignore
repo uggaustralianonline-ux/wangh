@@ -31,3 +31,4 @@ raw/
 # === ad-dashboard 大体积领星 MCP 数据（约 13MB，不入库） ===
 /ad-dashboard/data/snapshots/*.json
 /ad-dashboard/data/ad_detail_data.json
+/ad-dashboard/data/daily/

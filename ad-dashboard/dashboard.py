@@ -14,7 +14,7 @@ from __future__ import annotations
 import html
 import json
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -28,7 +28,7 @@ DASHBOARD_DATA = ROOT / "dashboard_data.json"
 DASHBOARD_TITLE = "广告运营看板 · B-US · AI推广"
 DASHBOARD_SUBTITLE = "领星 ERP 数据源 · 近 30 天滚动快照"
 TIMEZONE_LABEL = "Asia/Shanghai"
-DEFAULT_RANGE = "ALL"
+DEFAULT_RANGE = "30D"
 
 
 # ---------- helpers ----------
@@ -167,6 +167,22 @@ def risk_campaigns(snapshot: dict, acos_threshold: float = 40.0, min_spends: flo
     return rows[:limit]
 
 
+def report_range_dates(report_range: str, fallback_date: str) -> list[str]:
+    """把快照 report_range（'2026-12-01 - 2026-12-30'）展开为逐日日期列表。"""
+    try:
+        left, right = (part.strip() for part in report_range.split(" - ", 1))
+        start = datetime.strptime(left, "%Y-%m-%d").date()
+        end = datetime.strptime(right, "%Y-%m-%d").date()
+        dates: list[str] = []
+        cur = start
+        while cur <= end:
+            dates.append(cur.isoformat())
+            cur += timedelta(days=1)
+        return dates
+    except (ValueError, AttributeError):
+        return [fallback_date] if fallback_date else []
+
+
 def make_dashboard_payload(snapshots: list[dict]) -> dict:
     # 当前只用最新一个快照（单次 30D 窗口快照）
     snap = snapshots[0] if snapshots else {}
@@ -215,7 +231,7 @@ sort by spends desc, cap at 30 rows
 highlight high ACOS (>=60%)""",
     }
 
-    available_dates = [snap_date] if snap_date else []
+    available_dates = report_range_dates(report_range, snap_date)
 
     return {
         "title": DASHBOARD_TITLE,
@@ -236,14 +252,14 @@ highlight high ACOS (>=60%)""",
         "kpis": [
             {
                 "id": "spends",
-                "label": "近30天总花费",
+                "label": "广告花费",
                 "value": fmt_money(spends),
                 "delta": f"{n_campaigns} 活动",
                 "detail": f"ACOS {fmt_pct(acos)}",
             },
             {
                 "id": "sales",
-                "label": "近30天总销售额",
+                "label": "广告销售额",
                 "value": fmt_money(sales),
                 "delta": f"ROAS {roas:.2f}",
                 "detail": f"来自 {len(pf_rows)} 个 Portfolio",
@@ -496,7 +512,7 @@ def build_dashboard_blocks(payload: dict) -> list[dict]:
             "kind": "note",
             "id": "source-note",
             "title": "数据源说明",
-            "body": f"本看板数据来自领星 ERP MCP 的 ad_campaign_report（负责人 AI推广, uid=10890521, 店铺 B-US, profile_id=415169050384855）和 ad_portfolio_report_shop。报告窗口 {payload['reportRange']}（取自快照 report_range，首尾含）。建议每日刷新一次数据快照，自动化写入 data/snapshots/ 后再运行 dashboard.py 重新生成。",
+            "body": f"本看板数据来自领星 ERP MCP 的 ad_campaign_report（负责人 AI推广, uid=10890521, 店铺 B-US, profile_id=415169050384855）和 ad_portfolio_report_shop。内联兜底快照报告窗口 {payload['reportRange']}（取自快照 report_range，首尾含）。7/14/30 天切换由 fetch_daily.py 按天拉取活动级核心指标至 data/daily/（该目录已 gitignore），通过 HTTP 访问时页面端按所选窗口实时汇总；双击打开 index.html（file://）时不抓取外部 JSON，仅展示内联 30 天快照，不会白屏。注意当天分区在领星报告中可能尚未结算（花费/点击为 0），属数据时效问题，不做填数。",
             "compact": False,
         },
     ])
@@ -520,12 +536,228 @@ def render_dashboard_blocks(blocks: list[dict]) -> str:
 
 
 ANALYSIS_LOGIC = """Analysis logic
-- read_sources() loads all JSON snapshots from data/snapshots/, uses newest one.
-- Portfolio rows: aggregate campaigns by portfolio_name, sum spends/sales/orders, compute ACOS = spends/sales*100.
-- Type mix: group campaigns by sponsored_type, sum spends.
-- Top campaigns: filter rows with campaign_id, sort by spends desc, take top 15.
-- Risk campaigns: spends >= $5 AND ACOS >= 40%, sorted by spends desc.
-- Dashboard runtime applies client-side filters; currently one 30D snapshot per run."""
+- read_sources() loads all JSON snapshots from data/snapshots/, uses newest one as inline fallback payload.
+- fetch_daily.py pulls per-day campaign core metrics into data/daily/YYYY-MM-DD.json (incremental,
+  pagination-complete, summary-vs-rows reconciled) and builds data/daily/index.json with 7/14/30 sums.
+- Over HTTP the page fetches index.json + daily files and aggregates in the browser for 7D/14D/30D;
+  over file:// it keeps the inline 30D snapshot as the only available view (no white screen).
+- Window aggregation: sum campaign-day rows by campaign_id, then group by portfolio / sponsored_type;
+  ACOS = spends/sales*100, ROAS = sales/spends; top campaigns by spends top 15;
+  risk campaigns: spends >= $5 AND ACOS >= 40%, capped at 30.
+- Snapshot vs daily sums can differ because LingXing restates recent days (T+0 partition unsettled).
+  Never force the numbers to match; disclose the data version and diffs."""
+
+
+# 7/14/30 天真实切换的浏览器端逻辑（普通字符串，原样注入 chart_js；勿改成 f-string）。
+# HTTP 下加载 data/daily/index.json + 逐日文件并在页面端汇总；
+# file:// 下不发 fetch，7D/14D 禁用并提示，30D 继续使用内联 dashboardPayload 兜底。
+DAILY_RUNTIME_JS = r"""
+    const dailyView = { mode: "inline", docs: [], index: null, loadMs: 0, bytes: 0, cache: {} };
+
+    function dailyNum(value) {
+      const n = parseFloat(String(value == null ? 0 : value).replace(/,/g, ""));
+      return Number.isFinite(n) ? n : 0;
+    }
+    function dailyMoney0(v) { return "$" + Math.round(v).toLocaleString("en-US"); }
+    function dailyInt(v) { return Math.round(v).toLocaleString("en-US"); }
+    function dailyPct2(v) { return (Math.round(v * 100) / 100).toFixed(2) + "%"; }
+    function dailyRatio2(v) { return (Math.round(v * 100) / 100).toFixed(2); }
+    function dailyMoney2(v) { return "$" + (Math.round(v * 100) / 100).toFixed(2); }
+
+    function aggregateDailyWindow(start, end) {
+      const cacheKey = start + "|" + end;
+      if (dailyView.cache[cacheKey]) return dailyView.cache[cacheKey];
+
+      const docs = dailyView.docs.filter((d) => d.date >= start && d.date <= end);
+      const totals = { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, ad_units: 0 };
+      const campMap = new Map();
+      let rowCount = 0;
+
+      docs.forEach((doc) => {
+        (doc.rows || []).forEach((r) => {
+          rowCount += 1;
+          const m = {
+            spends: dailyNum(r.spends), sales: dailyNum(r.sales), orders: dailyNum(r.orders),
+            clicks: dailyNum(r.clicks), impressions: dailyNum(r.impressions), ad_units: dailyNum(r.ad_units)
+          };
+          Object.keys(totals).forEach((k) => { totals[k] += m[k]; });
+
+          const cid = r.campaign_id || "";
+          let c = campMap.get(cid);
+          if (!c) {
+            c = {
+              campaign_id: cid, name: r.name || "",
+              sponsored_type: (r.sponsored_type || "other").toLowerCase(),
+              portfolio_id: r.portfolio_id || "", portfolio_name: r.portfolio_name || "(未分组)",
+              state: r.state || "",
+              spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, ad_units: 0
+            };
+            campMap.set(cid, c);
+          } else {
+            // 活动名/Portfolio/类型/状态在窗口内可能变更，取窗口内最新一天（docs 按日期升序）
+            if (r.name) c.name = r.name;
+            if (r.portfolio_name) c.portfolio_name = r.portfolio_name;
+            if (r.portfolio_id) c.portfolio_id = r.portfolio_id;
+            if (r.sponsored_type) c.sponsored_type = String(r.sponsored_type).toLowerCase();
+            if (r.state) c.state = r.state;
+          }
+          Object.keys(totals).forEach((k) => { c[k] += m[k]; });
+        });
+      });
+
+      const portfolios = new Map();
+      const typeMix = new Map();
+      campMap.forEach((c) => {
+        c.acos = c.sales > 0 ? (c.spends / c.sales) * 100 : 0;
+        c.roas = c.spends > 0 ? c.sales / c.spends : 0;
+
+        const pfKey = c.portfolio_id || c.portfolio_name;
+        let p = portfolios.get(pfKey);
+        if (!p) {
+          p = { portfolio_id: c.portfolio_id, portfolio_name: c.portfolio_name,
+                campaign_count: 0, spends: 0, sales: 0, orders: 0 };
+          portfolios.set(pfKey, p);
+        }
+        p.campaign_count += 1;
+        p.spends += c.spends; p.sales += c.sales; p.orders += c.orders;
+
+        const tKey = c.sponsored_type || "other";
+        let t = typeMix.get(tKey);
+        if (!t) {
+          t = { type: tKey, spends: 0, sales: 0, orders: 0, count: 0 };
+          typeMix.set(tKey, t);
+        }
+        t.spends += c.spends; t.sales += c.sales; t.orders += c.orders; t.count += 1;
+      });
+
+      const pfRows = Array.from(portfolios.values()).map((p) => ({
+        ...p,
+        acos: p.sales > 0 ? (p.spends / p.sales) * 100 : 0,
+        roas: p.spends > 0 ? p.sales / p.spends : 0
+      })).sort((a, b) => b.spends - a.spends);
+
+      const typeRows = Array.from(typeMix.values()).sort((a, b) => b.spends - a.spends);
+      const campRows = Array.from(campMap.values());
+      const topRows = campRows.slice().sort((a, b) => b.spends - a.spends).slice(0, 15);
+      const riskRows = campRows
+        .filter((c) => c.spends >= 5 && c.acos >= 40)
+        .sort((a, b) => b.spends - a.spends)
+        .slice(0, 30);
+
+      const spends = totals.spends, sales = totals.sales, clicks = totals.clicks;
+      const impressions = totals.impressions, orders = totals.orders;
+      const agg = {
+        start, end,
+        kpi: {
+          spends, sales, orders, clicks, impressions, ad_units: totals.ad_units,
+          acos: sales > 0 ? (spends / sales) * 100 : 0,
+          roas: spends > 0 ? sales / spends : 0,
+          ctr: impressions > 0 ? (clicks / impressions) * 100 : 0,
+          cpc: clicks > 0 ? spends / clicks : 0,
+          cvr: clicks > 0 ? (orders / clicks) * 100 : 0,
+          cpa: orders > 0 ? spends / orders : 0
+        },
+        datasets: { portfolios: pfRows, typeMix: typeRows, topCampaigns: topRows, riskCampaigns: riskRows },
+        meta: { days: docs.length, rowCount, campaignCount: campMap.size, portfolioCount: pfRows.length }
+      };
+      dailyView.cache[cacheKey] = agg;
+      return agg;
+    }
+
+    function setKpiTile(id, value, delta, detail) {
+      const tile = document.getElementById(id);
+      if (!tile) return;
+      const strong = tile.querySelector("strong");
+      const span = tile.querySelector("span");
+      const small = tile.querySelector("small");
+      if (strong) strong.textContent = value;
+      if (span) span.textContent = delta;
+      if (small) small.textContent = detail;
+    }
+
+    function renderDailyKpis(agg) {
+      const k = agg.kpi;
+      const m = agg.meta;
+      setKpiTile("spends", dailyMoney0(k.spends), dailyInt(m.campaignCount) + " 活动", "ACOS " + dailyPct2(k.acos));
+      setKpiTile("sales", dailyMoney0(k.sales), "ROAS " + dailyRatio2(k.roas), dailyInt(m.portfolioCount) + " 个 Portfolio");
+      setKpiTile("acos", dailyPct2(k.acos), "ROAS " + dailyRatio2(k.roas), "花费 " + dailyMoney0(k.spends) + " ÷ 销售额 " + dailyMoney0(k.sales));
+      setKpiTile("roas", dailyRatio2(k.roas), "ACOS " + dailyPct2(k.acos), "CVR " + dailyPct2(k.cvr));
+      setKpiTile("orders", dailyInt(k.orders), "CPC " + dailyMoney2(k.cpc), "CPA " + dailyMoney2(k.cpa));
+      setKpiTile("clicks", dailyInt(k.clicks), "CTR " + dailyPct2(k.ctr), "曝光 " + dailyInt(k.impressions));
+    }
+
+    function setDailyStatus(kind, text) {
+      const el = document.getElementById("dailyDataStatus");
+      if (!el) return;
+      el.textContent = text || "";
+      el.className = "daily-status" + (kind ? " " + kind : "");
+    }
+
+    async function loadDailyData() {
+      if (location.protocol === "file:") {
+        dailyView.mode = "inline";
+        setDailyStatus("warn", "本地文件（file://）模式：仅显示内联 30 天快照；7/14 天真实切换请在 ad-dashboard 目录运行 python -m http.server 后用 http://127.0.0.1:8080 访问。");
+        return;
+      }
+      dailyView.mode = "busy";
+      setDailyStatus("busy", "正在加载 data/daily 日数据（index.json + 逐日文件）…");
+      const t0 = performance.now();
+      try {
+        const idxResp = await fetch("data/daily/index.json", { cache: "no-store" });
+        if (!idxResp.ok) throw new Error("index.json HTTP " + idxResp.status);
+        const index = await idxResp.json();
+        const dates = index.dates || [];
+        const docs = await Promise.all(dates.map(async (d) => {
+          const resp = await fetch("data/daily/" + d + ".json", { cache: "no-store" });
+          if (!resp.ok) throw new Error(d + ".json HTTP " + resp.status);
+          const text = await resp.text();
+          dailyView.bytes += text.length;
+          return JSON.parse(text);
+        }));
+        docs.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        dailyView.docs = docs;
+        dailyView.index = index;
+        dailyView.mode = "daily";
+        dailyView.loadMs = performance.now() - t0;
+        dailyView.cache = {};
+        if (window.setAvailableDates) window.setAvailableDates(dates, true);
+        const rowCount = docs.reduce((s, d) => s + (d.rows || []).length, 0);
+        setDailyStatus("ok", "日数据已就绪：" + dates.length + " 天 / " + dailyInt(rowCount) + " 活动日 / 约 "
+          + (dailyView.bytes / 1048576).toFixed(1) + " MB / 加载解析 " + (dailyView.loadMs / 1000).toFixed(2)
+          + " 秒（日文件为领星 T+1 口径，当天未结算日可能为 0）");
+      } catch (err) {
+        dailyView.mode = "inline";
+        setDailyStatus("warn", "日数据加载失败（" + (err && err.message ? err.message : String(err))
+          + "），已回退到内联 30 天快照；7/14 天切换暂不可用。");
+      }
+    }
+
+    function dailyResolveView(state) {
+      if (dailyView.mode !== "daily" || !state.start || !state.end) return null;
+      return aggregateDailyWindow(state.start, state.end).datasets;
+    }
+    function dailyOnViewChange(state) {
+      if (dailyView.mode !== "daily" || !state.start || !state.end) return;
+      const agg = dailyView.cache[state.start + "|" + state.end];
+      if (agg) renderDailyKpis(agg);
+    }
+    function dailyIsPresetEnabled(preset) {
+      if (preset === "30D") return true; // 内联 30 天兜底在任何模式下可用
+      return dailyView.mode === "daily";
+    }
+    function dailyPresetBlocked(preset) {
+      if (location.protocol === "file:") {
+        setDailyStatus("warn", "双击打开的文件模式只含内联 30 天快照，不能切换到 " + preset
+          + "；请运行 python -m http.server 后通过 http://127.0.0.1:8080 访问。");
+      } else if (dailyView.mode === "busy") {
+        setDailyStatus("busy", "日数据仍在加载，请稍候再切换 " + preset + " …");
+      } else {
+        setDailyStatus("warn", "日数据不可用，" + preset + " 真实切换未启用；当前显示内联 30 天快照。");
+      }
+    }
+
+    window.addEventListener("load", loadDailyData);
+"""
 
 
 def build_html(payload: dict) -> str:
@@ -703,7 +935,27 @@ def build_html(payload: dict) -> str:
       justify-content: flex-end;
       gap: 10px;
     }
-    .range-label { display: none; }
+    .range-label {
+      display: inline-block;
+      padding: 5px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--control-bg);
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .daily-status {
+      flex-basis: 100%;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .daily-status.ok { color: var(--chart-secondary); }
+    .daily-status.warn { color: var(--warn); }
+    .daily-status.busy { color: var(--accent); }
+    .segmented button:disabled { opacity: 0.45; cursor: not-allowed; }
     .segmented {
       display: inline-flex;
       border: 1px solid var(--line);
@@ -1054,6 +1306,7 @@ def build_html(payload: dict) -> str:
 
     chart_js = f"""
     const dashboardPayload = {json_script(payload)};
+    {DAILY_RUNTIME_JS}
     function cssToken(name) {{
       return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     }}
@@ -1189,7 +1442,11 @@ def build_html(payload: dict) -> str:
       sourceMap,
       tables: {json_script(table_config)},
       fullScript: {js_string(ANALYSIS_LOGIC)},
-      modalSubtitlePrefix: "Dashboard panel transform for "
+      modalSubtitlePrefix: "Dashboard panel transform for ",
+      resolveView: dailyResolveView,
+      onViewChange: dailyOnViewChange,
+      isPresetEnabled: dailyIsPresetEnabled,
+      onPresetBlocked: dailyPresetBlocked
     }});
     """
 
@@ -1212,9 +1469,12 @@ def build_html(payload: dict) -> str:
       </div>
       <div class="controls" aria-label="Dashboard time controls">
         <span class="range-label" id="activeRangeLabel"></span>
-        <div class="segmented" aria-label="Time preset">
-          <button data-range-preset="ALL">全部(30D)</button>
+        <div class="segmented" aria-label="时间窗口切换（7/14/30 天）">
+          <button type="button" data-range-preset="7D">7天</button>
+          <button type="button" data-range-preset="14D">14天</button>
+          <button type="button" data-range-preset="30D">30天</button>
         </div>
+        <span class="daily-status" id="dailyDataStatus" role="status" aria-live="polite"></span>
         <div class="segmented theme-switch" aria-label="Theme">
           <button data-theme-choice="light" type="button" aria-label="Light" title="Light">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
